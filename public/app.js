@@ -496,7 +496,7 @@ function niceTitle(raw) {   // “ĐƠN THỨC NHIỀU BIẾN. ĐA THỨC” / �
 function dropRepeatedLines(text) {   // bỏ các dòng lặp ≥ 6 lần (khi bỏ chữ số): đầu / chân trang “Năm học … Trang 6/163”, “Kiểm tra theo bài học”. Giữ các dòng PHẦN, §, Câu, phương án.
   const norm = l => l.replace(/\d+/g, '#').replace(/\s+/g, ' ').trim(), cnt = new Map(), lines = text.split('\n');
   lines.forEach(l => { const k = norm(l); if (k.length >= 8) cnt.set(k, (cnt.get(k) || 0) + 1); });
-  return lines.filter(l => { const k = norm(l); return !(cnt.get(k) >= 6 && !/PH[ẦÀẪẲẢẤA]N|§|CHƯƠNG|^\s*(?:Câu|Bài|[A-D][.)]|[a-d]\))\s/i.test(l)); }).join('\n');
+  return lines.map(l => { const k = norm(l); return (cnt.get(k) >= 6 && !/PH[ẦÀẪẲẢẤA]N|§|CHƯƠNG|^\s*(?:Câu|Bài|[A-D][.)]|[a-d]\))\s/i.test(l)) ? '' : l; }).join('\n');   // thay bằng dòng trống (không xóa dòng) để số dòng vẫn khớp với trang PDF khi cắt ảnh
 }
 function findTopicSegments(text) {
   const heads = [], re = new RegExp('^[ \\t]*(?:§[ \\t]*\\d{1,3}|(?:CHUYÊN\\s*ĐỀ|CHỦ\\s*ĐỀ|BÀI\\s*HỌC)[ \\t]*\\d{1,3}[ \\t]*[:.\\-–][ \\t]*|Chuyên\\s*đề[ \\t]*\\d{1,3}[ \\t]*[:.\\-–][ \\t]*|BÀI[ \\t]*\\d{1,3}[ \\t]*[:.\\-–][ \\t]*)[ \\t]*[.:\\-–]?[ \\t]*([^\\n]{3,140})$', 'gm');
@@ -767,14 +767,39 @@ const bankBase = q => (q.examId ? q.examId + '|' : '') + q.t + '|' + q.q + '|' +
 const bankKey = q => bankBase(q) + (q.num != null && q.src ? '|' + q.src + '#' + q.num : '');
 const bankKeyLegacy = q => bankBase(q) + '|@' + (q.src || '');   // câu import từ bản cũ chưa lưu số câu: chỉ khớp với câu cùng file
 
+// File gồm NHIỀU ĐỀ, mỗi đề đi kèm đáp án / lời giải riêng ngay sau đề: “Đề số 1 … PHẦN ĐÁP ÁN … PHẦN LỜI GIẢI … Đề số 2 …”.
+// Tách theo các dòng “Đề số n” rồi đọc từng đề với đáp án riêng của nó (số câu quay lại 1 ở mỗi đề); vị trí dòng giữ nguyên toàn file để cắt ảnh đúng.
 function parseQuestionBank(raw, src, hasLines) {
+  let text = String(raw || '').replace(/\r/g, '').replace(/ /g, ' ').replace(/[ \t]+/g, ' ');
+  text = text.replace(/^[ \t]*[Ll¤✎✍]\s+(?=(?:Câu|Bài)\s*\d{1,3}\s*[:.)])/gm, '');
+  const heads = [...text.matchAll(/^[ \t]*(?:ĐỀ|Đề)\s*(?:THI\s*|thi\s*)?(?:SỐ|số)\s*(\d{1,3})[ \t]*$/gm)];
+  if (heads.length >= 2) {
+    const chunks = heads.map((h, i) => ({start: h.index, end: i + 1 < heads.length ? heads[i + 1].index : text.length, no: +h[1]}));
+    const withKey = chunks.filter(c => { const t = text.slice(c.start, c.end); return (t.match(CAU_RE) || []).length >= 3 && splitKeySection(t).key.trim(); });
+    if (withKey.length >= 2 && withKey.length >= chunks.length * 0.8) {
+      const lines = hasLines ? text.split('\n') : null, out = [], segs = [];
+      chunks.forEach((c, k) => {
+        const t = text.slice(c.start, c.end), base = (text.slice(0, c.start).match(/\n/g) || []).length;
+        segs.push({start: c.start, label: c.no});
+        const r = parseQuestionBankOne(t, src, hasLines, {base, lines});
+        r.questions.forEach(q => { q._seg = k; out.push(q); });
+      });
+      const stats = {total: out.length, noAns: out.filter(q => !hasAns(q)).length};
+      ORD.forEach(t => { stats[t] = out.filter(q => q.t === t).length; });
+      return {questions: out, stats, segs, topics: []};
+    }
+  }
+  return parseQuestionBankOne(raw, src, hasLines);
+}
+function parseQuestionBankOne(raw, src, hasLines, ctx) {
   let text = String(raw || '').replace(/\r/g, '').replace(/ /g, ' ').replace(/[ \t]+/g, ' ');
   text = text.replace(/^[ 	]*[Ll¤✎✍]\s+(?=(?:Câu|Bài)\s*\d{1,3}\s*[:.)])/gm, '');   // biểu tượng cây bút ở đầu mỗi câu (“✎ Câu 1.”) đọc ra thành chữ “L”
   if (PARSE_TOPICS) text = dropRepeatedLines(text);   // đầu / chân trang lặp lại ở mọi trang
   // vị trí dòng (để cắt ảnh từ PDF): lineOf(off) = số dòng đứng trước vị trí off
   const nl = []; for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) nl.push(i);
-  const lineOf = off => { let lo = 0, hi = nl.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (nl[mid] < off) lo = mid + 1; else hi = mid; } return lo; };
-  const textLines = hasLines ? text.split('\n') : null;
+  const base = ctx ? ctx.base : 0;   // đề nằm trong một file nhiều đề: số dòng đứng trước đề này
+  const lineOf = off => { let lo = 0, hi = nl.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (nl[mid] < off) lo = mid + 1; else hi = mid; } return lo + base; };
+  const textLines = hasLines ? (ctx ? ctx.lines : text.split('\n')) : null;
   const {body, key} = splitKeySection(text);
   const segs = PARSE_MULTI && !key ? findExamSegments(text) : [];   // nhiều đề trong một file (chỉ khi không có phần lời giải riêng)
   const segOf = off => { let k = -1; segs.forEach((g, i) => { if (g.start <= off) k = i; }); return k; };
@@ -852,7 +877,7 @@ function parseQuestionBank(raw, src, hasLines) {
         rb = lineOf(mk.index + tt.index + (blk[tt.index] === '\n' ? 1 : 0));
         const se = endLine(startOff, mk.index + blk.length);   // lời giải viết ngay sau câu hỏi
         if (se > rb) ss = [[rb, se]];
-      } else { const eo = mk.index + blk.length; rb = eo >= text.length ? nl.length + 1 : (body[eo] === '\n' ? lineOf(eo) + 1 : lineOf(eo)); }
+      } else { const eo = mk.index + blk.length; rb = eo >= text.length ? nl.length + 1 + base : (body[eo] === '\n' ? lineOf(eo) + 1 : lineOf(eo)); }
       if (!ss) { const kg = useSolRun ? solRun.get(run + ':' + n) : solNum.get(n); if (kg) ss = [kg]; }
     }
     const mathy = blk.includes(MATHMARK), tt0 = TAIL_RE.exec(blk);
@@ -869,6 +894,7 @@ function parseQuestionBank(raw, src, hasLines) {
       else if (isTfg(q) && (!sec || sec === 'tf') && tbl.tf.has(n)) { const g = tbl.tf.get(n).tfg; q.ans = ['a', 'b', 'c', 'd'].map(c => g[c] ? 0 : 1); }
       else if (q.t === 'short' && (!sec || sec === 'short') && tbl.short.has(n) && tbl.short.get(n).val != null) q.ans = tbl.short.get(n).val;
     });
+    parsed.forEach(q => { q._sec = sec; });   // phần chứa câu (dùng khi ghép bảng đáp án theo thứ tự)
     if (parsed.some(q => q.t === 'mcq' || isTfg(q))) seenStruct = true;
     // nhóm đúng/sai a) b) c) d): tìm dòng bắt đầu từng ý để mỗi ý có ảnh riêng (kèm phần dẫn)
     let aLines = null;
@@ -895,6 +921,22 @@ function parseQuestionBank(raw, src, hasLines) {
       out.push({id: 'b' + Date.now().toString(36) + (BID++), src, ...q});
     });
   });
+  // Bảng đáp án đánh số liên tục (Phần II: Câu 13–16, Phần III: Câu 17–22) nhưng đề đánh số lại từ 1 trong mỗi phần: ghép theo thứ tự trong phần (hạng của số câu) với số câu trong bảng.
+  // Chỉ ghép khi số câu của phần bằng số mục trong bảng (không thì để trống, tránh gán nhầm).
+  ['mcq', 'tf', 'short'].forEach(k => {
+    const K = [...tbl[k].keys()].sort((a, b) => a - b); if (!K.length) return;
+    const Q = out.filter(q => (k === 'tf' ? isTfg(q) : q.t === k) && q.num != null && (!q._sec || q._sec === k));
+    const nums = [...new Set(Q.map(q => q.num))].sort((a, b) => a - b);
+    if (!Q.length || nums.length !== K.length) return;
+    Q.forEach(q => {
+      if (hasAns(q)) return;
+      const a = tbl[k].get(K[nums.indexOf(q.num)]); if (!a) return;
+      if (k === 'mcq' && a.l) q.ans = 'ABCD'.indexOf(a.l);
+      else if (k === 'tf' && a.tfg) q.ans = ['a', 'b', 'c', 'd'].map(c => a.tfg[c] ? 0 : 1);
+      else if (k === 'short' && a.val != null) q.ans = a.val;
+    });
+  });
+  out.forEach(q => { delete q._sec; });
   const stats = {total: out.length, noAns: out.filter(q => !hasAns(q)).length};
   ORD.forEach(t => { stats[t] = out.filter(q => q.t === t).length; });
   return {questions: out, stats, segs, topics: tsegs};
@@ -1474,6 +1516,7 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
         } else log('⚠ Không tìm thấy tiêu đề chuyên đề (dạng “§1 …”, “CHUYÊN ĐỀ 1: …”, “BÀI 1: …”) — các câu được xếp vào một chuyên đề chung.', 'warn');
       }
       const eo = examOpt && examOpt.byName.get(f.name);
+      if (!(eo && res.segs && res.segs.length > 1)) res.questions.forEach(q => { delete q._seg; });   // nhãn đề tạm: chỉ giữ khi tách thành nhiều đề
       if (eo && res.segs && res.segs.length > 1) {   // một file chứa nhiều đề: mỗi “PHẦN I” mở đầu một đề; số đề lấy từ “ĐỀ SỐ n” (trùng số thì lấy số trống nhỏ nhất kế tiếp)
         const used = new Set(), nos = res.segs.map(g => { let no = g.label && !used.has(g.label) ? g.label : 0; if (!no) { no = 1; while (used.has(no)) no++; } used.add(no); return no; });
         const cnts = res.segs.map(() => ({}));
