@@ -20,7 +20,7 @@ import urllib.request
 PROVIDERS = ("gemini", "claude")
 GEMINI_MODEL = os.environ.get("LBAI_AI_MODEL_GEMINI") or "gemini-3.8-flash"            # model Flash mạnh nhất còn miễn phí theo bảng giá của Google (đổi bằng biến này nếu Google đổi tên)
 CLAUDE_MODEL = os.environ.get("LBAI_AI_MODEL_CLAUDE") or "claude-opus-5-5"
-GEMINI_FALLBACK = [m.strip() for m in (os.environ.get("LBAI_AI_MODEL_GEMINI_FALLBACK") or "gemini-2.5-flash").split(",") if m.strip()]   # model dự phòng khi model chính không tồn tại
+GEMINI_FALLBACK = [m.strip() for m in (os.environ.get("LBAI_AI_MODEL_GEMINI_FALLBACK") or "gemini-2.5-flash,gemini-2.5-flash-lite").split(",") if m.strip()]   # model dự phòng khi model chính không tồn tại
 GEMINI_BASE = (os.environ.get("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com").rstrip("/")
 EFFORT = os.environ.get("LBAI_AI_EFFORT") or "high"                                    # chỉ dùng cho Claude
 TIMEOUT = float(os.environ.get("LBAI_AI_TIMEOUT") or 85)                               # giây cho mỗi lần gọi (proxy của máy chủ web thường cắt sau ~100 giây)
@@ -156,7 +156,7 @@ def _items_text(it):
 
 
 # ---------------------------------------------------------------- Gemini (REST, chỉ dùng thư viện chuẩn)
-def _gemini_call(items, parts=None, system=None, timeout=None):
+def _gemini_call(items, parts=None, system=None, timeout=None, attempts=None):
     key = (os.environ.get("GEMINI_API_KEY") or "").strip().strip("\"' ")   # bỏ khoảng trắng / dấu nháy dán thừa
     if not key:
         raise AiError(503, "Chưa bật AI: quản trị viên cần đặt biến môi trường GEMINI_API_KEY (khóa miễn phí lấy tại Google AI Studio) trên máy chủ.")
@@ -187,7 +187,8 @@ def _gemini_call(items, parts=None, system=None, timeout=None):
         except Exception:
             return ""
 
-    for attempt in range(3):
+    resp, n_try = None, attempts or 3
+    for attempt in range(n_try):
         try:
             try:
                 resp = post(body)
@@ -200,9 +201,16 @@ def _gemini_call(items, parts=None, system=None, timeout=None):
             break
         except urllib.error.HTTPError as e:
             msg = err_msg(e)
-            if e.code in (429, 500, 502, 503) and attempt < 2:
-                time.sleep(3 * (attempt + 1))   # gói miễn phí hay chạm giới hạn theo phút: chờ rồi thử lại
+            if e.code in (429, 500, 502, 503) and attempt < n_try - 1:
+                if len(models) > 1:   # model đang quá tải (503 “high demand”) / chạm giới hạn: đổi sang model kế tiếp rồi thử lại
+                    models.append(models.pop(0))
+                    url = f"{GEMINI_BASE}/v1beta/models/{models[0]}:generateContent"
+                    time.sleep(2 if attempt < len(models) else min(15, 3 * (attempt + 1)))
+                else:
+                    time.sleep(min(15, 3 * (attempt + 1)))   # gói miễn phí hay chạm giới hạn theo phút: chờ rồi thử lại
                 continue
+            if e.code == 503:
+                raise AiError(503, "Dịch vụ Gemini đang quá tải (nhiều người dùng cùng lúc) — bấm “Nhờ AI giải lại” sau ít phút.")
             if e.code == 429:
                 raise AiError(429, "Đã chạm giới hạn của gói miễn phí Gemini (theo phút hoặc theo ngày) — chờ ít phút rồi thử lại, hoặc để mai.")
             if e.code in (401, 403) or (e.code == 400 and "API_KEY_INVALID" in (msg + str(getattr(e, "reason", "")))) or (e.code == 400 and "api key" in msg.lower()):
@@ -220,6 +228,8 @@ def _gemini_call(items, parts=None, system=None, timeout=None):
             raise AiError(502, "Không kết nối được dịch vụ Gemini.")
         except ValueError:
             raise AiError(502, "Dịch vụ Gemini trả về dữ liệu không đọc được.")
+    if resp is None:
+        raise AiError(503, "Dịch vụ Gemini đang quá tải — hãy thử lại sau ít phút.")
     pf = resp.get("promptFeedback") or {}
     cands = resp.get("candidates") or []
     if pf.get("blockReason") or not cands:
@@ -319,7 +329,8 @@ def solve(user_id, items):
 
 
 # ---------------------------------------------------------------- Hỏi bài: học sinh gửi đề (ảnh / chữ), AI giải thích từng bước
-TUTOR_TIMEOUT = float(os.environ.get("LBAI_HELP_TIMEOUT") or 170)       # hỏi bài chạy nền (không bị proxy cắt) nên cho AI nhiều thời gian hơn
+TUTOR_TIMEOUT = float(os.environ.get("LBAI_HELP_TIMEOUT") or 75)        # giây cho mỗi lần gọi (hỏi bài chạy nền nên không bị proxy cắt)
+TUTOR_ATTEMPTS = int(os.environ.get("LBAI_HELP_ATTEMPTS") or 7)         # model quá tải thì đổi model / chờ rồi thử lại tối đa chừng này lần
 TUTOR_HOURLY = int(os.environ.get("LBAI_HELP_HOURLY") or 12)          # số lần hỏi AI mỗi học sinh mỗi giờ
 TUTOR_SYSTEM = """Bạn là gia sư thân thiện cho học sinh Việt Nam (THCS – THPT), giỏi mọi môn, đặc biệt Toán. Học sinh gửi ảnh chụp hoặc chữ của một bài tập để nhờ giải.
 Hãy đọc kỹ đề, tự giải cẩn thận rồi kiểm tra lại kết quả. Viết lời giải bằng tiếng Việt, dễ hiểu cho học sinh: mỗi bước một dòng (phân cách bằng ký tự xuống dòng \\n), giải thích ngắn gọn vì sao làm vậy, viết công thức bằng ký hiệu thông thường (√, ^, /, π, ∠, ≤, ≥…), tối đa 3000 ký tự.
@@ -354,7 +365,7 @@ def tutor(user_id, images, text="", subject=""):
         for mime, data in images:
             parts.append({"inline_data": {"mime_type": mime, "data": base64.standard_b64encode(data).decode("ascii")}})
         parts.append({"text": "Hãy giải bài này. " + TUTOR_JSON})
-        raw = _gemini_call(None, parts=parts, system=TUTOR_SYSTEM, timeout=TUTOR_TIMEOUT)
+        raw = _gemini_call(None, parts=parts, system=TUTOR_SYSTEM, timeout=TUTOR_TIMEOUT, attempts=TUTOR_ATTEMPTS)
     else:
         content = [{"type": "text", "text": intro}]
         if text:

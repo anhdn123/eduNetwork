@@ -1712,6 +1712,85 @@ class ApiTest(unittest.TestCase):
         finally:
             ai.tutor, ai.configured = old_t, old_c
 
+    def test_zz_help_overload(self):
+        """Gemini báo 503 “high demand”: tự đổi sang model dự phòng và thử lại (gọi dịch vụ Gemini GIẢ); hết lượt thì báo lỗi rõ; học sinh bấm “Nhờ AI giải lại” được."""
+        import http.server
+        from server import ai
+        seen, script = [], {"bad": {"m-chinh"}, "all_bad": False}
+
+        class Fake(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                model = self.path.split("/models/")[1].split(":")[0]
+                seen.append(model)
+                if script["all_bad"] or model in script["bad"]:
+                    self.send_response(503)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"code":503,"message":"This model is currently experiencing high demand."}}')
+                    return
+                ans = json.dumps({"answer": "x = 1", "solution": "2x + 3 = 5\n2x = 2\nx = 1", "confidence": "high", "note": ""})
+                body = json.dumps({"candidates": [{"content": {"parts": [{"text": ans}]}}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        old = (ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK, ai.time, os.environ.get("GEMINI_API_KEY"), os.environ.get("LBAI_AI_PROVIDER"))
+        ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK = f"http://127.0.0.1:{srv.server_address[1]}", "m-chinh", ["m-du-phong"]
+        import types
+        ai.time = types.SimpleNamespace(time=time.time, sleep=lambda x: None)   # không chờ thật giữa các lần thử
+        os.environ["GEMINI_API_KEY"], os.environ["LBAI_AI_PROVIDER"] = "k" * 20, "gemini"
+        try:
+            # model chính quá tải → đổi sang model dự phòng và có lời giải
+            r = ai.tutor(990001, [], "2x+3=5")
+            self.assertEqual((r["answer"], r["conf"]), ("x = 1", "high"))
+            self.assertEqual(seen, ["m-chinh", "m-du-phong"])
+            # mọi model đều quá tải → báo rõ để học sinh bấm giải lại, không treo
+            script["all_bad"] = True
+            seen.clear()
+            with self.assertRaises(ai.AiError) as cm:
+                ai.tutor(990002, [], "2x+3=5")
+            self.assertEqual(cm.exception.status, 503)
+            self.assertIn("quá tải", cm.exception.msg)
+            self.assertEqual(len(seen), ai.TUTOR_ATTEMPTS)
+            # học sinh bấm “Nhờ AI giải lại” sau khi AI hết quá tải
+            lan = self.C()
+            lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+            c1 = lan.post("/api/classes", {"name": "HOV", "grade": "9"})[1]["id"]
+            a1 = lan.post("/api/students/bulk", {"class_id": c1, "rows": ["Giải Lại"]})[1]["accounts"][0]
+            st = self.C()
+            st.post("/api/login", {"username": a1["username"], "password": a1["password"]})
+
+            def wait(hid):
+                for _ in range(200):
+                    x = {y["id"]: y for y in st.get("/api/help")[1]["requests"]}[hid]
+                    if not x["pending"]:
+                        return x
+                    time.sleep(0.05)
+                self.fail("AI nền không kết thúc")
+            hid = st.post("/api/help", {"text": "2x + 3 = 5"})[1]["id"]
+            x = wait(hid)
+            self.assertEqual((x["status"], "quá tải" in x["ai_error"]), ("waiting", True))
+            script["all_bad"] = False
+            script["bad"] = set()
+            self.assertEqual(st.post(f"/api/help/{x['id']}/retry-ai")[0], 200)
+            x = wait(hid)
+            self.assertEqual((x["status"], x["ai"]["answer"], x["ai_error"]), ("ai", "x = 1", ""))
+            self.assertEqual(st.post(f"/api/help/{hid}/retry-ai")[0], 409)                                      # đã có lời giải: không cần giải lại
+        finally:
+            ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK, ai.time = old[:4]
+            for k, v in (("GEMINI_API_KEY", old[4]), ("LBAI_AI_PROVIDER", old[5])):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            srv.shutdown()
+
     def test_zz_attendance_rules(self):
         """Học sinh mới tạo vẫn có lịch; phút đi muộn; chốt điểm danh; phạt muộn và thưởng điểm theo quy tắc từng tháng."""
         import datetime as dt

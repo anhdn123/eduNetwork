@@ -1316,8 +1316,8 @@ def _help_run_ai(hid, uid, blobs, text, subject):
 
 
 def _help_expire(con):
-    """Câu hỏi nhờ AI quá 4 phút mà chưa có kết quả (máy chủ khởi động lại giữa chừng…) → chuyển cho giáo viên."""
-    con.execute("UPDATE help_requests SET ai_pending=0, ai_error='AI trả lời quá lâu — câu hỏi đã chuyển cho thầy cô.' WHERE ai_pending=1 AND created_at<?", (db.now() - 240,))
+    """Câu hỏi nhờ AI quá 7 phút mà chưa có kết quả (máy chủ khởi động lại giữa chừng…) → chuyển cho giáo viên."""
+    con.execute("UPDATE help_requests SET ai_pending=0, ai_error='AI trả lời quá lâu — câu hỏi đã chuyển cho thầy cô (bạn có thể bấm “Nhờ AI giải lại”).' WHERE ai_pending=1 AND created_at<?", (db.now() - 420,))
 
 
 @route("POST", "/api/help", ("student",))
@@ -1383,6 +1383,27 @@ def r_help_ask(c):
         raise ApiError(404, "Không tìm thấy câu hỏi")
     if r["status"] in ("ai", "closed"):
         c.con.execute("UPDATE help_requests SET status='waiting', asked_teacher=1, student_seen=1 WHERE id=?", (r["id"],))
+    return {"ok": True}
+
+
+@route("POST", r"/api/help/(\d+)/retry-ai", ("student",))
+def r_help_retry(c):
+    """Học sinh bấm “Nhờ AI giải lại” khi AI lỗi / quá tải / không chắc và thầy cô chưa trả lời."""
+    r = c.con.execute("SELECT * FROM help_requests WHERE id=? AND student_id=?", (int(c.p[0]), c.user["id"])).fetchone()
+    if not r:
+        raise ApiError(404, "Không tìm thấy câu hỏi")
+    if r["status"] != "waiting" or r["ai_pending"] or r["teacher_answer"]:
+        raise ApiError(409, "Câu này không cần nhờ AI giải lại")
+    if not ai.configured():
+        raise ApiError(503, "AI chưa được bật")
+    blobs = []
+    for i in json.loads(r["images"] or "[]"):
+        row = c.con.execute("SELECT mime, data FROM images WHERE id=?", (i,)).fetchone() if valid_img_id(i) else None
+        if row:
+            blobs.append((row["mime"], bytes(row["data"])))
+    c.con.execute("UPDATE help_requests SET ai_pending=1, ai_error='', created_at=? WHERE id=?", (db.now(), r["id"]))   # tính lại thời gian chờ
+    c.con.commit()
+    threading.Thread(target=_help_run_ai, args=(r["id"], c.user["id"], blobs, r["text"], r["subject"]), daemon=True).start()
     return {"ok": True}
 
 

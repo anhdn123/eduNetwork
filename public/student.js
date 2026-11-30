@@ -295,11 +295,12 @@ async function loadHelp() {
       ${x.pending ? '<div class="muted" style="font-size:12px;margin:6px 0">⏳ AI đang đọc đề và giải, vui lòng chờ — trang tự cập nhật.</div>' : ''}
       ${x.status === 'waiting' && !x.pending && x.ai_error ? `<div class="muted" style="font-size:12px;margin:6px 0">${esc(x.ai_error)}</div>` : ''}
       ${x.status === 'waiting' && x.ai && !x.ai.answer ? `<div class="muted" style="font-size:12px;margin:6px 0">AI chưa chắc chắn nên đã chuyển cho thầy cô${x.ai.note ? ': ' + esc(x.ai.note) : ''}.</div>` : ''}
-      <div class="lb-row" style="margin-top:8px">${x.status === 'ai' ? '<button class="btn btn-outline sm" data-ask>🙋 Nhờ thầy cô giúp</button>' : ''}${x.status === 'ai' || x.status === 'answered' ? '<button class="btn btn-outline sm" data-ok>👍 Đã hiểu</button>' : ''}<button class="btn btn-outline sm" data-del style="color:#b42318">Xóa</button></div></div>`; };
+      <div class="lb-row" style="margin-top:8px">${x.status === 'waiting' && !x.pending && !x.teacher_answer ? '<button class="btn btn-blue sm" data-retry>🔄 Nhờ AI giải lại</button>' : ''}${x.status === 'ai' ? '<button class="btn btn-outline sm" data-ask>🙋 Nhờ thầy cô giúp</button>' : ''}${x.status === 'ai' || x.status === 'answered' ? '<button class="btn btn-outline sm" data-ok>👍 Đã hiểu</button>' : ''}<button class="btn btn-outline sm" data-del style="color:#b42318">Xóa</button></div></div>`; };
   host.innerHTML = r.requests.length ? r.requests.map(card).join('') : '<div class="card empty">Bạn chưa hỏi câu nào. Hãy gửi đề bài đầu tiên nhé!</div>';
   $$('[data-h]', host).forEach(el => { const id = +el.dataset.h, x = r.requests.find(z => z.id === id);
     const run = async (fn, msg) => { try { await fn(); if (msg) toast(msg); loadHelp(); } catch (e) { toast(e.message); } };
-    const a = $('[data-ask]', el), o = $('[data-ok]', el), d = $('[data-del]', el);
+    const a = $('[data-ask]', el), o = $('[data-ok]', el), d = $('[data-del]', el), rt = $('[data-retry]', el);
+    if (rt) rt.onclick = () => run(() => api.post(`/api/help/${id}/retry-ai`), 'AI đang giải lại...');
     if (a) a.onclick = () => run(() => api.post(`/api/help/${id}/ask-teacher`), 'Đã gửi cho thầy cô');
     if (o) o.onclick = () => run(() => api.post(`/api/help/${id}/close`));
     if (d) d.onclick = () => { if (confirm('Xóa câu hỏi này?')) run(() => api.del('/api/help/' + id)); };
