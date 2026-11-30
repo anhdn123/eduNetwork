@@ -515,7 +515,7 @@ function findTopicSegments(text) {
 
 // Tách phần đề và phần đáp án / lời giải
 function splitKeySection(text) {
-  const re = /^[ \t]*(?:BẢNG\s+)?(?:ĐÁP\s*ÁN|HƯỚNG\s+DẪN\s+(?:GIẢI|CHẤM)|LỜI\s+GIẢI)(?:[ \t]+[^\n]{0,90})?[ \t]*[:.]?[ \t]*$/gm;
+  const re = /^[ \t]*(?:PH[ẦÀẪẲẢẤA]N\s+)?(?:BẢNG\s+)?(?:ĐÁP\s*ÁN|HƯỚNG\s+DẪN\s+(?:GIẢI|CHẤM)|LỜI\s+GIẢI)(?:[ \t]+[^\n]{0,90})?[ \t]*[:.]?[ \t]*$/gm;
   let m;
   const hdr = [];
   while ((m = re.exec(text))) hdr.push(m);
@@ -577,6 +577,49 @@ const SOLMARK_RE = /\n[ \t]*Lời\s*giải[ \t]*(?:\n|$)/i;
 const solAfterMarker = seg => { const m = SOLMARK_RE.exec(seg); return m ? seg.slice(m.index + m[0].length) : null; };
 
 // Đọc bảng đáp án cuối đề: "Câu 1. Chọn A", "1.A 2.B", hoặc bảng 2 dòng
+// Bảng đáp án của đề thi theo cấu trúc mới (đọc theo từng token nên ô bị ngắt dòng vẫn đọc được; mỗi CỘT là một câu):
+//   Phần 1  “Câu 1 2 3 … 12”  +  “Chọn C C D …”        Phần 3  “Câu 17 18 …”  +  “Chọn 4 14,8 …” (hoặc Đáp án / ĐA / Kết quả / Đáp số)
+//   Phần 2  “Câu 13 14 15 16” +  “a) Đ Đ Đ S” “b) …” “c) …” “d) …”
+// Thay mỗi bảng bằng dấu §Tn§ (giữ đúng vị trí để sắp xếp phần) và đưa các mục vào tabled.
+function keyTables(key, tabled) {
+  const toks = [...key.matchAll(/\S+/g)].map(m => ({t: m[0], s: m.index, e: m.index + m[0].length}));
+  const isInt = t => /^\d{1,3}$/.test(t), isTF = t => /^(?:Đ|Ð|S|Đúng|Sai)$/.test(t);
+  const tfv = t => !/^(?:S|Sai)$/.test(t);
+  const found = [];
+  for (let i = 0; i < toks.length; i++) {
+    if (!/^(?:Câu|STT)$/i.test(toks[i].t)) continue;
+    let j = i + 1; const ns = [];
+    while (j < toks.length && (isInt(toks[j].t) || (/^Câu$/i.test(toks[j].t) && j + 1 < toks.length && isInt(toks[j + 1].t)))) { if (isInt(toks[j].t)) ns.push(+toks[j].t); j++; }
+    if (ns.length < 2) continue;
+    const N = ns.length;
+    // dòng nhãn đáp án
+    let k = j, lab = false;
+    if (k < toks.length && /^(?:Chọn|ĐA)$/i.test(toks[k].t)) { k++; lab = true; }
+    else if (k + 1 < toks.length && /^(?:Đáp|Kết)$/i.test(toks[k].t) && /^(?:án|số|quả)$/i.test(toks[k + 1].t)) { k += 2; lab = true; }
+    if (lab) {
+      const vs = toks.slice(k, k + N);
+      if (vs.length === N && vs.every(v => /^[A-D]$/.test(v.t))) { found.push({from: i, to: k + N, rows: ns.map((n, q) => ({n, tbl: 'mcq', a: {l: vs[q].t}}))}); i = k + N - 1; continue; }
+      if (vs.length === N && vs.every(v => /^[-−+]?[\d.,/]+%?$/.test(v.t))) { found.push({from: i, to: k + N, rows: ns.map((n, q) => ({n, tbl: 'short', a: {val: vs[q].t.replace(/^−/, '-').replace(/%$/, '')}}))}); i = k + N - 1; continue; }
+      continue;
+    }
+    // bảng đúng/sai: 4 hàng a) b) c) d), mỗi hàng N ô Đ/S
+    const rows = []; k = j;
+    for (const L of 'abcd') {
+      if (!(k < toks.length && new RegExp('^' + L + '[.)]$', 'i').test(toks[k].t))) break;
+      const vs = toks.slice(k + 1, k + 1 + N);
+      if (vs.length !== N || !vs.every(v => isTF(v.t))) break;
+      rows.push(vs.map(v => tfv(v.t))); k += 1 + N;
+    }
+    if (rows.length === 4) { found.push({from: i, to: k, rows: ns.map((n, q) => ({n, tbl: 'tf', a: {tfg: {a: rows[0][q], b: rows[1][q], c: rows[2][q], d: rows[3][q]}}}))}); i = k - 1; }
+  }
+  for (let f = found.length - 1; f >= 0; f--) {   // thay từ cuối lên để chỉ số ký tự không lệch
+    const x = found[f], id = tabled.length;
+    tabled.push(x.rows);
+    key = key.slice(0, toks[x.from].s) + `\n§T${id}§\n` + key.slice(toks[x.to - 1].e);
+  }
+  return key;
+}
+
 function parseKey(key) {
   if (!key.trim()) return [];
   let list = [];
@@ -596,6 +639,7 @@ function parseKey(key) {
     tabled.push(ns.map((n, k) => ({n: +n, tbl: letters ? 'mcq' : 'short', a: letters ? {l: vs[k]} : {val: vs[k].replace(/%$/, '')}})));
     return `\n§T${id}§\n`;   // giữ nguyên vị trí của bảng trong chuỗi để sắp xếp đúng thứ tự phần
   });
+  key = keyTables(key, tabled);   // bảng đáp án dạng “Câu 1 2 3…” + “Chọn C C D…”, bảng đúng/sai theo cột
   tabled.forEach((rows, id) => { const p = key.indexOf(`§T${id}§`); rows.forEach((r, k) => list.push({...r, pos: p + k / 100})); });
   const marks = [...key.matchAll(/(?:^|\n)[ \t]*(?:Câu|Bài|Question)\s*(\d{1,3})\s*[:.)]?/gi)];
   marks.forEach((mk, i) => {
