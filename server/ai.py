@@ -156,7 +156,7 @@ def _items_text(it):
 
 
 # ---------------------------------------------------------------- Gemini (REST, chỉ dùng thư viện chuẩn)
-def _gemini_call(items, parts=None, system=None, timeout=None, attempts=None):
+def _gemini_call(items, parts=None, system=None, timeout=None, attempts=None, models=None, thinking=None):
     key = (os.environ.get("GEMINI_API_KEY") or "").strip().strip("\"' ")   # bỏ khoảng trắng / dấu nháy dán thừa
     if not key:
         raise AiError(503, "Chưa bật AI: quản trị viên cần đặt biến môi trường GEMINI_API_KEY (khóa miễn phí lấy tại Google AI Studio) trên máy chủ.")
@@ -172,7 +172,9 @@ def _gemini_call(items, parts=None, system=None, timeout=None, attempts=None):
         parts.append({"text": "Giải tất cả các câu trên. " + JSON_FORMAT})
     body = {"system_instruction": {"parts": [{"text": system or SYSTEM}]}, "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"responseMimeType": "application/json"}}
-    models = [GEMINI_MODEL] + [m for m in GEMINI_FALLBACK if m != GEMINI_MODEL]   # model chính; nếu Google báo không có model đó thì thử model dự phòng
+    if thinking is not None:   # giới hạn số token “suy nghĩ” để trả lời nhanh (model không hỗ trợ thì Google báo 400 và hệ thống tự bỏ cấu hình này)
+        body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": int(thinking)}
+    models = list(models) if models else [GEMINI_MODEL] + [m for m in GEMINI_FALLBACK if m != GEMINI_MODEL]   # model chính; nếu Google báo không có model đó thì thử model dự phòng
     url = f"{GEMINI_BASE}/v1beta/models/{models[0]}:generateContent"
 
     def post(b):
@@ -331,17 +333,28 @@ def solve(user_id, items):
 # ---------------------------------------------------------------- Hỏi bài: học sinh gửi đề (ảnh / chữ), AI giải thích từng bước
 TUTOR_TIMEOUT = float(os.environ.get("LBAI_HELP_TIMEOUT") or 75)        # giây cho mỗi lần gọi (hỏi bài chạy nền nên không bị proxy cắt)
 TUTOR_ATTEMPTS = int(os.environ.get("LBAI_HELP_ATTEMPTS") or 7)         # model quá tải thì đổi model / chờ rồi thử lại tối đa chừng này lần
+TUTOR_FAST = [m.strip() for m in (os.environ.get("LBAI_HELP_MODELS") or "gemini-2.5-flash,gemini-2.5-flash-lite").split(",") if m.strip()]   # model NHANH thử trước cho hỏi bài
+TUTOR_THINK = int(os.environ.get("LBAI_HELP_THINK") or 1024)           # ngân sách token “suy nghĩ” của lượt nhanh (0 = tắt)
 TUTOR_HOURLY = int(os.environ.get("LBAI_HELP_HOURLY") or 12)          # số lần hỏi AI mỗi học sinh mỗi giờ
 TUTOR_SYSTEM = """Bạn là gia sư thân thiện cho học sinh Việt Nam (THCS – THPT), giỏi mọi môn, đặc biệt Toán. Học sinh gửi ảnh chụp hoặc chữ của một bài tập để nhờ giải.
-Hãy đọc kỹ đề, tự giải cẩn thận rồi kiểm tra lại kết quả. Viết lời giải bằng tiếng Việt, dễ hiểu cho học sinh: mỗi bước một dòng (phân cách bằng ký tự xuống dòng \\n), giải thích ngắn gọn vì sao làm vậy, viết công thức bằng ký hiệu thông thường (√, ^, /, π, ∠, ≤, ≥…), tối đa 3000 ký tự.
+Hãy đọc kỹ đề, tự giải cẩn thận rồi kiểm tra lại kết quả. Viết lời giải bằng tiếng Việt, dễ hiểu cho học sinh: mỗi bước một dòng (phân cách bằng ký tự xuống dòng \\n), giải thích ngắn gọn vì sao làm vậy, viết công thức bằng ký hiệu thông thường (√, ^, /, π, ∠, ≤, ≥…), NGẮN GỌN: tối đa 1200 ký tự, bỏ lời dẫn dài dòng, không lặp lại đề.
 - "answer": kết luận ngắn gọn (một dòng, ví dụ "x = 3" hoặc "Chọn B").
-- "solution": các bước giải chi tiết.
+- "solution": các bước giải, mỗi bước một dòng ngắn.
 - "confidence": "high" khi bạn đã kiểm tra lại và chắc chắn; "medium" khi còn chút nghi ngờ; "low" khi không chắc, ảnh mờ/thiếu dữ kiện/đề có lỗi hoặc ngoài khả năng — khi đó đừng đoán bừa, để "answer" rỗng và nêu rõ cần thêm gì trong "note".
 - "note": một hai câu lưu ý hoặc gợi ý ôn tập (tối đa 300 ký tự).
 Nếu nội dung không phải bài học, hãy lịch sự từ chối, confidence "low"."""
 TUTOR_JSON = """Chỉ trả về MỘT đối tượng JSON hợp lệ, không kèm chữ nào khác: {"answer": "...", "solution": "...", "confidence": "high|medium|low", "note": "..."}"""
 TUTOR_SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}, "solution": {"type": "string"}, "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                 "note": {"type": "string"}}, "required": ["answer", "solution", "confidence", "note"], "additionalProperties": False}
+
+
+def _tutor_weak(raw):
+    """Kết quả của lượt nhanh có yếu không (không đọc được JSON, không có đáp án / lời giải, hoặc độ tin cậy thấp)?"""
+    try:
+        d = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip()))
+        return not (d.get("answer") and d.get("solution")) or d.get("confidence") == "low"
+    except (ValueError, AttributeError):
+        return True
 
 
 def tutor(user_id, images, text="", subject=""):
@@ -365,7 +378,12 @@ def tutor(user_id, images, text="", subject=""):
         for mime, data in images:
             parts.append({"inline_data": {"mime_type": mime, "data": base64.standard_b64encode(data).decode("ascii")}})
         parts.append({"text": "Hãy giải bài này. " + TUTOR_JSON})
-        raw = _gemini_call(None, parts=parts, system=TUTOR_SYSTEM, timeout=TUTOR_TIMEOUT, attempts=TUTOR_ATTEMPTS)
+        raw = _gemini_call(None, parts=parts, system=TUTOR_SYSTEM, timeout=TUTOR_TIMEOUT, attempts=TUTOR_ATTEMPTS, models=TUTOR_FAST + [m for m in [GEMINI_MODEL] if m not in TUTOR_FAST], thinking=TUTOR_THINK)
+        if _tutor_weak(raw):   # lượt nhanh không chắc / không có đáp án → thử một lần với model mạnh, suy nghĩ đầy đủ
+            try:
+                raw = _gemini_call(None, parts=parts, system=TUTOR_SYSTEM, timeout=TUTOR_TIMEOUT, attempts=3, models=[GEMINI_MODEL] + TUTOR_FAST) or raw
+            except AiError:
+                pass   # model mạnh bận: giữ kết quả của lượt nhanh
     else:
         content = [{"type": "text", "text": intro}]
         if text:

@@ -30,12 +30,12 @@ async function draw() {
 }
 
 /* ---------- Báo đáp án sai: học sinh chọn đáp án mình cho là đúng, ghi lý do, đính kèm ảnh → giáo viên duyệt ---------- */
-const shrinkImage = file => new Promise((ok, no) => {   // thu nhỏ ảnh chụp (cạnh dài tối đa 1600px, JPEG) cho nhẹ trước khi gửi
+const shrinkImage = (file, maxSide = 1600, quality = 0.85) => new Promise((ok, no) => {   // thu nhỏ ảnh chụp (cạnh dài tối đa 1600px, JPEG) cho nhẹ trước khi gửi
   const fr = new FileReader();
   fr.onerror = () => no(new Error('Không đọc được ảnh'));
   fr.onload = () => { const im = new Image(); im.onerror = () => no(new Error('Tệp không phải ảnh hợp lệ')); im.onload = () => {
-    const k = Math.min(1, 1600 / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
-    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height); ok(cv.toDataURL('image/jpeg', 0.85)); }; im.src = fr.result; };
+    const k = Math.min(1, maxSide / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height); ok(cv.toDataURL('image/jpeg', quality)); }; im.src = fr.result; };
   fr.readAsDataURL(file);
 });
 function reportDialog({source, source_id, qi, q, d, onDone}) {
@@ -262,7 +262,7 @@ async function drawHelp() {
       <p class="muted" style="font-size:11px;margin:10px 0 0">Ảnh / chữ của bạn được gửi tới dịch vụ AI để giải (không kèm tên hay lớp). Lời giải của AI có thể sai — hãy kiểm tra lại hoặc nhờ thầy cô.</p>
     </div></div><div id="hp-list"></div></div>`;
     const drawPics = () => { $('#hp-pics', host).innerHTML = helpPics.map((p, i) => `<span style="position:relative"><img src="${p}" style="height:70px;border-radius:8px;border:1px solid var(--line)"><button data-rm="${i}" title="Bỏ ảnh" style="position:absolute;top:-6px;right:-6px;border:0;background:#e53935;color:#fff;border-radius:50%;width:20px;height:20px;cursor:pointer">×</button></span>`).join(''); $$('[data-rm]', host).forEach(b => b.onclick = () => { helpPics.splice(+b.dataset.rm, 1); drawPics(); }); };
-    const addFiles = async files => { for (const f of files) { if (helpPics.length >= 4) { toast('Tối đa 4 ảnh'); break; } try { helpPics.push(await shrinkImage(f)); } catch (e) { toast(e.message); } } drawPics(); };
+    const addFiles = async files => { for (const f of files) { if (helpPics.length >= 4) { toast('Tối đa 4 ảnh'); break; } try { helpPics.push(await shrinkImage(f, 1280, 0.8)); } catch (e) { toast(e.message); } } drawPics(); };
     $('#hp-add', host).onclick = () => $('#hp-f', host).click();
     $('#hp-f', host).onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
     $('#hp-t', host).addEventListener('paste', e => { const fs = [...(e.clipboardData && e.clipboardData.files || [])].filter(f => f.type.startsWith('image/')); if (fs.length) { e.preventDefault(); addFiles(fs); } });
@@ -306,7 +306,7 @@ async function loadHelp() {
     if (d) d.onclick = () => { if (confirm('Xóa câu hỏi này?')) run(() => api.del('/api/help/' + id)); };
     if (x.status === 'answered' && !x.seen) api.post(`/api/help/${id}/seen`).catch(() => {});
   });
-  clearTimeout(helpTimer); if (r.requests.some(x => x.pending)) helpTimer = setTimeout(() => { if (!$('#v-help').hidden) loadHelp(); }, 4000);   // AI chạy nền: tự cập nhật đến khi xong
+  clearTimeout(helpTimer); if (r.requests.some(x => x.pending)) helpTimer = setTimeout(() => { if (!$('#v-help').hidden) loadHelp(); }, 2000);   // AI chạy nền: tự cập nhật đến khi xong
   const tb = $('#stabs [data-t="help"]'); if (tb) tb.textContent = r.unseen ? `🙋 Hỏi bài (${r.unseen} trả lời mới)` : '🙋 Hỏi bài';
 }
 

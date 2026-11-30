@@ -1716,7 +1716,7 @@ class ApiTest(unittest.TestCase):
         """Gemini báo 503 “high demand”: tự đổi sang model dự phòng và thử lại (gọi dịch vụ Gemini GIẢ); hết lượt thì báo lỗi rõ; học sinh bấm “Nhờ AI giải lại” được."""
         import http.server
         from server import ai
-        seen, script = [], {"bad": {"m-chinh"}, "all_bad": False}
+        seen, script = [], {"bad": {"m-nhanh"}, "all_bad": False, "weak": set()}
 
         class Fake(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -1732,7 +1732,8 @@ class ApiTest(unittest.TestCase):
                     self.end_headers()
                     self.wfile.write(b'{"error":{"code":503,"message":"This model is currently experiencing high demand."}}')
                     return
-                ans = json.dumps({"answer": "x = 1", "solution": "2x + 3 = 5\n2x = 2\nx = 1", "confidence": "high", "note": ""})
+                weak = model in script["weak"]
+                ans = json.dumps({"answer": "" if weak else "x = 1", "solution": "" if weak else "2x + 3 = 5\n2x = 2\nx = 1", "confidence": "low" if weak else "high", "note": ""})
                 body = json.dumps({"candidates": [{"content": {"parts": [{"text": ans}]}}]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -1740,16 +1741,26 @@ class ApiTest(unittest.TestCase):
                 self.wfile.write(body)
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        old = (ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK, ai.time, os.environ.get("GEMINI_API_KEY"), os.environ.get("LBAI_AI_PROVIDER"))
-        ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK = f"http://127.0.0.1:{srv.server_address[1]}", "m-chinh", ["m-du-phong"]
+        old = (ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK, ai.time, ai.TUTOR_FAST, os.environ.get("GEMINI_API_KEY"), os.environ.get("LBAI_AI_PROVIDER"))
+        ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK, ai.TUTOR_FAST = f"http://127.0.0.1:{srv.server_address[1]}", "m-chinh", ["m-du-phong"], ["m-nhanh"]
         import types
         ai.time = types.SimpleNamespace(time=time.time, sleep=lambda x: None)   # không chờ thật giữa các lần thử
         os.environ["GEMINI_API_KEY"], os.environ["LBAI_AI_PROVIDER"] = "k" * 20, "gemini"
         try:
-            # model chính quá tải → đổi sang model dự phòng và có lời giải
+            # model nhanh quá tải → đổi sang model kế tiếp và có lời giải
             r = ai.tutor(990001, [], "2x+3=5")
             self.assertEqual((r["answer"], r["conf"]), ("x = 1", "high"))
-            self.assertEqual(seen, ["m-chinh", "m-du-phong"])
+            self.assertEqual(seen, ["m-nhanh", "m-chinh"])
+            # lượt nhanh không chắc → mới gọi thêm model mạnh; chắc chắn thì chỉ một lần gọi
+            script["bad"], script["weak"] = set(), {"m-nhanh"}
+            seen.clear()
+            r = ai.tutor(990003, [], "2x+3=5")
+            self.assertEqual((seen, r["answer"]), (["m-nhanh", "m-chinh"], "x = 1"))
+            script["weak"] = set()
+            seen.clear()
+            ai.tutor(990004, [], "2x+3=5")
+            self.assertEqual(seen, ["m-nhanh"])
+            script["bad"] = {"m-nhanh"}
             # mọi model đều quá tải → báo rõ để học sinh bấm giải lại, không treo
             script["all_bad"] = True
             seen.clear()
@@ -1783,8 +1794,8 @@ class ApiTest(unittest.TestCase):
             self.assertEqual((x["status"], x["ai"]["answer"], x["ai_error"]), ("ai", "x = 1", ""))
             self.assertEqual(st.post(f"/api/help/{hid}/retry-ai")[0], 409)                                      # đã có lời giải: không cần giải lại
         finally:
-            ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK, ai.time = old[:4]
-            for k, v in (("GEMINI_API_KEY", old[4]), ("LBAI_AI_PROVIDER", old[5])):
+            ai.GEMINI_BASE, ai.GEMINI_MODEL, ai.GEMINI_FALLBACK, ai.time, ai.TUTOR_FAST = old[:5]
+            for k, v in (("GEMINI_API_KEY", old[5]), ("LBAI_AI_PROVIDER", old[6])):
                 if v is None:
                     os.environ.pop(k, None)
                 else:
