@@ -3,56 +3,48 @@
 <section class="hero" style="padding:50px 0"><div class="container"><div class="eyebrow">AI TEACHER COPILOT</div><h1 style="font-size:42px">Một lần giao mục tiêu.<br>AI lo phần cá nhân hóa.</h1><p>Trợ lý AI riêng của giáo viên: học từ kho tài liệu và phong cách của giáo viên, cập nhật nguồn giáo dục được chọn, tạo đề custom, xuất bản in/online, chấm và phân tích — nhưng giáo viên luôn là người duyệt quyết định cuối cùng.</p></div></section>
 <main class="builder-layout"><section><div class="card"><h2 class="section-title" style="font-size:22px">1. Giáo viên muốn tạo gì?</h2><div class="option-grid" style="margin-top:16px"><div class="option active" data-kind="exam"><b>📝 Đề kiểm tra</b><span>Ma trận · đặc tả · đáp án</span></div><div class="option" data-kind="topic"><b>📚 Chuyên đề</b><span>Worksheet · bài mẫu · luyện tập</span></div><div class="option" data-kind="personal"><b>🎯 Bài tập cá nhân hóa</b><span>Mỗi học sinh một mức phù hợp</span></div></div>
 <div id="kind-hint" class="lb-note" style="margin-top:12px"></div>
-<h2 class="section-title" style="font-size:22px;margin-top:28px" id="cfg-title">2. Cấu hình đề</h2>
-<div class="grid3" style="margin-top:14px">
+<div class="cfg-step"><span class="cfg-step-no">BƯỚC 2 / 4</span><span class="cfg-step-name">Tạo đề thi mới</span></div>
+<h2 class="section-title cfg-h" id="cfg-title">Cấu hình đề</h2>
+<p class="cfg-sub">Chọn môn học, khối lớp và chuyên đề, sau đó lấy câu hỏi từ ngân hàng của bạn để tạo đề.</p>
+<div class="cfg-card cfg-fields">
   <div>
-    <label class="muted" style="font-size:10px">Môn học</label>
-    <select id="cfg-subject" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:12px;background:#fff">
-      <option value="Toán" selected>Toán học</option>
+    <label>Môn học</label>
+    <select id="cfg-subject"><option value="Toán" selected>Toán học</option></select>
+  </div>
+  <div>
+    <label>Khối lớp</label>
+    <select id="cfg-grade">
+      <option value="6">Khối 6</option><option value="7">Khối 7</option><option value="8">Khối 8</option><option value="9" selected>Khối 9</option>
+      <option value="10">Khối 10</option><option value="11">Khối 11</option><option value="12">Khối 12</option>
     </select>
   </div>
   <div>
-    <label class="muted" style="font-size:10px">Khối lớp</label>
-    <select id="cfg-grade" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:12px;background:#fff">
-      <option value="6">Khối 6</option>
-      <option value="7">Khối 7</option>
-      <option value="8">Khối 8</option>
-      <option value="9" selected>Khối 9</option>
-      <option value="10">Khối 10</option>
-      <option value="11">Khối 11</option>
-      <option value="12">Khối 12</option>
-    </select>
-  </div>
-  <div>
-    <label class="muted" style="font-size:10px">Chuyên đề bài học</label>
-    <input id="cfg-topic" list="cfg-topic-list" placeholder="Chọn hoặc nhập chuyên đề" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:12px;background:#fff">
+    <label>Chuyên đề bài học</label>
+    <input id="cfg-topic" list="cfg-topic-list" placeholder="Chọn hoặc nhập chuyên đề">
     <datalist id="cfg-topic-list"></datalist>
   </div>
 </div>
 
-<div class="card" id="bank-card" style="box-shadow:none;background:#eef0ff;border:1px solid #a5aaf0;margin-top:16px">
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px">
-    <div style="flex:1;min-width:220px">
-      <h3 style="font-size:13px;margin:0;color:#2a2b86">📄 Ngân hàng câu hỏi của bạn (import PDF)</h3>
-      <p class="muted" style="font-size:10px;margin:4px 0 0;line-height:1.6" id="bank-summary">Chưa có câu hỏi nào.</p>
-    </div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">
-      <button class="btn btn-blue" style="font-size:10px;padding:8px 12px" data-act="import-pdf" title="Chọn khối rồi tải đề lên: tự cắt câu, tự phân dạng, tự đọc đáp án">⬆ Import đề mới (tự động)</button>
-      <button class="btn btn-blue" style="font-size:10px;padding:8px 12px" data-act="crop-import" title="Dùng cho PDF scan hoặc khi muốn giữ nguyên định dạng từng câu">✂ Cắt câu hỏi từ PDF / ảnh</button>
-      <button class="btn btn-outline" style="font-size:10px;padding:8px 12px" data-act="import-sample">📥 Import đề mẫu</button>
-      <button class="btn btn-outline" style="font-size:10px;padding:8px 12px" data-act="bank-latest" title="Chỉ hiện các câu của lần import gần nhất để xử lý">🆕 Xử lý lần import gần nhất</button>
-      <button class="btn btn-outline" style="font-size:10px;padding:8px 12px" data-act="bank-manage">🗂 Quản lý toàn bộ ngân hàng</button>
-    </div>
+<div class="cfg-card" id="bank-card">
+  <div class="cfg-head"><span class="cfg-ico">📄</span><div><h3>Ngân hàng câu hỏi của bạn</h3><p>Import PDF, ảnh hoặc đề mẫu để bổ sung câu hỏi mới</p></div></div>
+  <div class="cfg-actions">
+    <button class="cfg-btn primary" data-act="import-pdf" title="Chọn khối rồi tải đề lên: tự cắt câu, tự phân dạng, tự đọc đáp án">⬆ Import đề mới (tự động)</button>
+    <button class="cfg-btn" data-act="crop-import" title="Dùng cho PDF scan hoặc khi muốn giữ nguyên định dạng từng câu">✂ Cắt câu hỏi từ PDF / ảnh</button>
+    <button class="cfg-btn" data-act="import-sample">📥 Import đề mẫu</button>
+    <button class="cfg-btn" data-act="bank-latest" title="Chỉ hiện các câu của lần import gần nhất để xử lý">🆕 Xử lý lần import gần nhất</button>
+    <button class="cfg-btn" data-act="bank-manage">🗂 Quản lý toàn bộ ngân hàng</button>
   </div>
-  <label class="check" style="display:flex;gap:8px;font-size:10px;margin-top:10px"><input type="checkbox" id="cfg-img" checked> <span><b>Lưu kèm ảnh cắt từ PDF</b> (khuyên dùng: công thức, hình vẽ hiện đúng như đề gốc; ảnh lưu ngay trên trình duyệt)</span></label>
-  <div id="topic-picks" style="margin-top:10px"></div>
-  <div id="exam-picks" style="margin-top:10px"></div>
-  <label class="check" style="display:flex;gap:8px;font-size:10px;margin-top:10px"><input type="checkbox" id="cfg-use-bank" checked> Tạo đề từ ngân hàng này (bỏ chọn để dùng ngân hàng mẫu)</label>
+  <div class="cfg-stats" id="bank-stats"></div>
+  <div class="cfg-note" id="bank-summary">Chưa có câu hỏi nào.</div>
+  <label class="cfg-check"><input type="checkbox" id="cfg-img" checked> <span><b>Lưu kèm ảnh cắt từ PDF</b> — khuyên dùng: công thức, hình vẽ hiển thị đúng như đề gốc; ảnh lưu ngay trên trình duyệt</span></label>
+  <label class="cfg-check"><input type="checkbox" id="cfg-use-bank" checked> <span>Tạo đề từ ngân hàng này <small>(bỏ chọn để dùng ngân hàng mẫu)</small></span></label>
   <input type="file" id="bank-file" accept=".pdf,.txt,application/pdf,text/plain" multiple hidden>
   <input type="file" id="crop-file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" hidden>
 </div>
+<div class="cfg-card" id="topic-card" hidden><div id="topic-picks"></div></div>
+<div class="cfg-card" id="exam-card" hidden><div id="exam-picks"></div></div>
 
-<div class="card" style="box-shadow:none;background:#f8fafc;margin-top:16px">
+<div class="cfg-card" id="struct-card">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px">
     <h3 style="font-size:13px;margin:0">Cấu trúc câu hỏi & Số mã đề</h3>
     <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">

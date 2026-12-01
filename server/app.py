@@ -2842,11 +2842,19 @@ def r_share_targets(c):
 
 @route("PATCH", r"/api/posts/(\d+)", "any")
 def r_post_edit(c):
-    """Đổi quyền xem của bài: công khai / riêng tư (chia sẻ cho lớp hoặc người cụ thể). Chỉ tác giả hoặc quản trị."""
+    """Sửa bài: nội dung (tiêu đề, văn bản, thẻ) và/hoặc quyền xem (công khai / riêng tư, chia sẻ cho lớp hoặc người cụ thể). Chỉ tác giả hoặc quản trị."""
     p = c.con.execute("SELECT * FROM posts WHERE id=?", (int(c.p[0]),)).fetchone()
     if not p or (p["author_id"] != c.user["id"] and c.user["role"] != "admin"):
         raise ApiError(404, "Không tìm thấy bài đăng")
     b = c.body
+    if "text" in b or "title" in b or "tags" in b:
+        text = need_str(b, "text", 5000) if "text" in b else p["text"]
+        title = need_str(b, "title", 120, False) if "title" in b else p["title"]
+        tags = [str(t).strip()[:30] for t in (b.get("tags") or []) if str(t).strip()][:5] if "tags" in b else json.loads(p["tags"] or "[]")
+        c.con.execute("UPDATE posts SET title=?, text=?, tags=? WHERE id=?", (title, text, json.dumps(tags, ensure_ascii=False), p["id"]))
+        audit(c.con, c.user["id"], "post_edit", f"#{p['id']}")
+        if "visibility" not in b:
+            return {"ok": True}
     vis = b.get("visibility")
     if vis not in POST_VIS:
         raise ApiError(400, "Quyền xem không hợp lệ")

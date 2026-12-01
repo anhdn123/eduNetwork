@@ -545,6 +545,13 @@ function extractAns0(seg) {
   seg = seg.split(MATHMARK).join('');
   const tl = /(?:^|\n)[ \t]*Trả\s*lời\s*:\s*([^\n]{1,40})/i.exec(seg);   // “Trả lời: 7,35” ngay sau dòng “Lời giải” (câu trả lời ngắn)
   if (tl) return {val: tl[1].trim().replace(/[.;]$/, ''), sol: cleanSol(seg.slice(tl.index + tl[0].length))};
+  // “Đáp số: 2 4 6 6” / “Đáp số: 1 , 2” (mỗi chữ số in trong một ô vuông) → ghép lại “2466”, “1,2”
+  const ds = /(?:^|\n)[ \t]*Đáp\s*số\s*[:：]\s*([^\n]{1,40})/i.exec(seg);
+  if (ds) {
+    let v = ds[1].trim().replace(/[.;]$/, '');
+    if (/^[\d,.\-−](?:\s+[\d,.\-−])+$/.test(v)) v = v.replace(/\s+/g, '');
+    return {val: v.replace(/^−/, '-'), sol: cleanSol(seg.slice(ds.index + ds[0].length))};
+  }
   const sol = cleanSol(seg.replace(/^\s*(?:Chọn|Đáp\s*án)[^\n.]*[.\n]?/, ''));
   const after = m => cleanSol(seg.slice(m.index + m[0].length).replace(/^\s*[.;,]/, ''));   // phần lời giải viết sau dòng đáp án
   // "Đáp án: Đ - S - Đ - S" (4 ý a–d của câu đúng/sai, viết liền theo thứ tự)
@@ -573,7 +580,7 @@ function extractAns0(seg) {
 
 // Câu hỏi được in lại nguyên văn (có đủ phương án A. B. C. D.; đáp án đúng có thể bị khoanh tròn nên mất dấu chấm) và dòng “Lời giải” tách riêng
 const RESTATED_RE = /(?:^|\s)A\.\s[\s\S]*?\sB\.?\s[\s\S]*?\sC\.?\s[\s\S]*?\sD\.?\s/;
-const SOLMARK_RE = /\n[ \t]*Lời\s*giải(?:\s*chi\s*tiết)?[ \t]*[:：]?[ \t]*(?:\n|$)/i;   // “Lời giải” hoặc “Lời giải:” đứng riêng một dòng
+const SOLMARK_RE = /\n[ \t]*Lời\s*giải(?:\s*chi\s*tiết)?[ \t]*[:：.]?[ \t]*(?:\n|$)/i;   // “Lời giải”, “Lời giải:” hoặc “Lời giải.” đứng riêng một dòng
 const solAfterMarker = seg => { const m = SOLMARK_RE.exec(seg); return m ? seg.slice(m.index + m[0].length) : null; };
 
 // Đọc bảng đáp án cuối đề: "Câu 1. Chọn A", "1.A 2.B", hoặc bảng 2 dòng
@@ -626,10 +633,25 @@ function parseKey(key) {
   // Bảng đáp án dạng hàng ngang: "Câu 1 2 3 ... 12" rồi "Đáp án D D D ..." (trắc nghiệm) hoặc "Đáp án 27 22,5% 20,3 ..." (trả lời ngắn).
   // Đọc riêng rồi bỏ khỏi chuỗi để dòng "Câu 1 2 3..." không bị nhận nhầm là câu số 1.
   const tabled = [];
-  // Bảng đáp án đúng/sai: "Câu a) b) c) d)" rồi mỗi dòng "1 Đ S Đ Đ" (số câu + 4 ý a–d)
-  key = key.replace(/(?:^|\n)[ \t]*Câu[ \t]+a\)[ \t]+b\)[ \t]+c\)[ \t]+d\)[ \t]*\n((?:[ \t]*\d{1,3}(?:[ \t]+[ĐÐS]){4}[ \t]*(?:\n|$))+)/g, (all, rows) => {
+  // Bảng trắc nghiệm viết liền theo dòng: "1. B 2. C 3. D 4. A 5. A 6. B" (một hoặc vài dòng liên tiếp, số câu tăng dần liên tục)
+  key = key.replace(new RegExp('(?:^|\\n)((?:[ \\t]*(?:\\d{1,3}[ \\t]*[.:)\\-]?[ \\t]*[A-D](?![' + NOLET + '0-9])[ \\t]*){3,}(?:\\n|$))+)', 'g'), (all, rows) => {
+    const es = [...rows.matchAll(/(\d{1,3})[ \t]*[.:)\-]?[ \t]*([A-D])/g)].map(m => ({n: +m[1], tbl: 'mcq', inl: true, a: {l: m[2]}}));
+    if (es.some((e, i) => i && e.n !== es[i - 1].n + 1)) return all;
+    const id = tabled.length; tabled.push(es);
+    return `\n§T${id}§\n`;
+  });
+  // Đáp án viết thành cặp trên một dòng: "Câu 1 2 Câu 2 1,2 Câu 3 25 Câu 4 2466" (trả lời ngắn) hoặc "Câu 1 B Câu 2 C …" (trắc nghiệm)
+  key = key.replace(new RegExp('(?:^|\\n)[ \\t]*((?:Câu[ \\t]+\\d{1,3}[ \\t]+(?:[\\-−+]?\\d[\\d.,/]*%?|[A-D](?![' + NOLET + ']))[ \\t]*){2,})(?=\\n|$)', 'g'), (all, row) => {
+    const ps = [...row.matchAll(/Câu[ \t]+(\d{1,3})[ \t]+(\S+)/g)].map(m => [+m[1], m[2]]);
+    if (ps.some((p, i) => i && p[0] !== ps[i - 1][0] + 1)) return all;
+    const letters = ps.every(p => /^[A-D]$/.test(p[1])), id = tabled.length;
+    tabled.push(ps.map(([n, v]) => ({n, tbl: letters ? 'mcq' : 'short', a: letters ? {l: v} : {val: v.replace(/^−/, '-').replace(/%$/, '')}})));
+    return `\n§T${id}§\n`;
+  });
+  // Bảng đáp án đúng/sai: "Câu a) b) c) d)" rồi mỗi dòng "1 Đ S Đ Đ" hoặc "Câu 1 Đ S Đ Đ" (số câu + 4 ý a–d)
+  key = key.replace(/(?:^|\n)[ \t]*Câu[ \t]+a\)[ \t]+b\)[ \t]+c\)[ \t]+d\)[ \t]*\n((?:[ \t]*(?:Câu[ \t]+)?\d{1,3}(?:[ \t]+[ĐÐS]){4}[ \t]*(?:\n|$))+)/g, (all, rows) => {
     const id = tabled.length;
-    tabled.push(rows.trim().split('\n').map(r => r.trim().split(/\s+/)).map(r => ({n: +r[0], tbl: 'tf', a: {tfg: {a: r[1] !== 'S', b: r[2] !== 'S', c: r[3] !== 'S', d: r[4] !== 'S'}}})));
+    tabled.push(rows.trim().split('\n').map(r => r.trim().replace(/^Câu\s+/i, '').split(/\s+/)).map(r => ({n: +r[0], tbl: 'tf', a: {tfg: {a: r[1] !== 'S', b: r[2] !== 'S', c: r[3] !== 'S', d: r[4] !== 'S'}}})));
     return `\n§T${id}§\n`;
   });
   key = key.replace(/Đáp[ \t]*\n[ \t]*án/g, 'Đáp án').replace(/(?:^|\n)[ \t]*(?:Câu|STT)((?:[ \t]+\d{1,3}){2,})[ \t]*\n[ \t]*(?:Đáp\s*án|ĐA)[ \t]*:?[ \t]*\n?[ \t]*([^\n]+)/g, (all, nums, vals) => {
@@ -644,8 +666,9 @@ function parseKey(key) {
   const marks = [...key.matchAll(/(?:^|\n)[ \t]*(?:Câu|Bài|Question)\s*(\d{1,3})\s*[:.)]?/gi)];
   marks.forEach((mk, i) => {
     const seg = key.slice(mk.index + mk[0].length, i + 1 < marks.length ? marks[i + 1].index : undefined).split(/\n[ \t]*PH[ẦÀẪẲẢẤA]N\s+/)[0].trim();
-    const sm = solAfterMarker(seg);
-    let a = (sm != null && sm.trim() && extractAns(sm.split(MATHMARK).join(''))) || extractAns(seg);   // đáp án nằm ngay sau chữ “Lời giải” (Chọn D / a) Đúng… / Đáp án: …)
+    const sm = solAfterMarker(seg), pre = sm != null ? seg.slice(0, seg.length - sm.length) : '';
+    // “Đáp số: 2 4 6 6” in ngay trên dòng “Lời giải” (câu trả lời ngắn) là đáp án chuẩn của mục này
+    let a = (/Đáp\s*số\s*[:：]/i.test(pre) && extractAns(pre.split(MATHMARK).join(''))) || (sm != null && sm.trim() && extractAns(sm.split(MATHMARK).join(''))) || extractAns(seg);   // đáp án nằm ngay sau chữ “Lời giải” (Chọn D / a) Đúng… / Đáp án: …)
     // phần đáp án in lại cả đề: đoạn nào không nhận ra đáp án (đáp án lấy từ bảng cuối đề) vẫn phải có mục để giữ lời giải và để số phần (run) khớp với phần đề
     if (!a && ((sm != null && sm.trim()) || RESTATED_RE.test(seg))) a = {sol: ''};
     if (a) {
@@ -816,8 +839,10 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
   if (secs.length) marks = marks.filter(m => m.index >= secs[0].i || !/Lời\s*giải/i.test(body.slice(m.index, secs[0].i)));
 
   // Bảng đáp án cuối đề (TN · Đ/S · TLN) là đáp án chuẩn: ưu tiên hơn đáp án suy ra từ phần lời giải. Mỗi loại chỉ dùng khi có đúng một bảng.
-  const allKey = parseKey(key), keyEntries = allKey.filter(e => !e.tbl), byRun = new Map(), byNum = new Map(), tbl = {mcq: new Map(), tf: new Map(), short: new Map()};
-  ['mcq', 'tf', 'short'].forEach(k => { const es = allKey.filter(e => e.tbl === k); if (es.length && new Set(es.map(e => e.run)).size === 1) es.forEach(e => tbl[k].set(e.n, e.a)); });
+  const allKey = parseKey(key), byRun = new Map(), byNum = new Map(), tbl = {mcq: new Map(), tf: new Map(), short: new Map()}, tblOk = {};
+  ['mcq', 'tf', 'short'].forEach(k => { const es = allKey.filter(e => e.tbl === k); tblOk[k] = es.length && new Set(es.map(e => e.run)).size === 1; if (tblOk[k]) es.forEach(e => tbl[k].set(e.n, e.a)); });
+  // dòng “1.A 2.B …” xuất hiện ở nhiều phần (nhiều đề trong một phần đáp án) thì không phải một bảng duy nhất: dùng như các mục đáp án thường
+  const keyEntries = allKey.filter(e => !e.tbl || (e.inl && !tblOk[e.tbl]));
   { let rr = 0, pp = 0; keyEntries.forEach((e, i) => { if (i && e.n <= pp) rr++; e.run = rr; pp = e.n; }); }   // đánh số lại phần (run) khi bỏ các bảng đáp án ra
   keyEntries.forEach(e => { byRun.set(e.run + ':' + e.n, e); if (!byNum.has(e.n)) byNum.set(e.n, e); });
   const kRuns = keyEntries.length ? keyEntries[keyEntries.length - 1].run + 1 : 0;
@@ -2652,9 +2677,9 @@ YÊU CẦU: Trả về DUY NHẤT một mảng JSON có cấu trúc y hệt mả
 function initBuilder() {
   // Ba chế độ tạo: mỗi chế độ đổi cấu hình hiển thị, nút tạo và cách giao
   const KINDS = {
-    exam: {title: '2. Cấu hình đề', gen: '✦ Generate & giao bài', hint: '<b>Đề kiểm tra:</b> tạo nhiều mã đề song song từ ngân hàng (trộn câu, đảo phương án), in kèm phiếu trả lời hoặc giao online cho lớp.'},
-    topic: {title: '2. Cấu hình chuyên đề', gen: '✦ Tạo chuyên đề (worksheet / bài mẫu)', hint: '<b>Chuyên đề:</b> tạo 1 phiếu bài tập (worksheet) cho chuyên đề đã chọn — in không đáp án, hoặc in <b>bài mẫu</b> có đáp án và lời giải; có thể giao làm online hoặc bấm <b>“Mở luyện tập tự do”</b> để học sinh tự luyện chuyên đề này. Hãy tick chuyên đề ở khung ngân hàng bên dưới.'},
-    personal: {title: '2. Cấu hình bài cá nhân hóa', gen: '✦ Tạo & giao bài cá nhân hóa', hint: '<b>Bài tập cá nhân hóa:</b> hệ thống tạo 3 mức (Củng cố · Tiêu chuẩn · Nâng cao) và <b>tự xếp từng học sinh vào mức phù hợp</b> theo điểm trung bình các bài đã nộp và tự luyện tập (học sinh chưa có điểm → mức Tiêu chuẩn). Cần đặt “Mức độ” cho câu hỏi trong ngân hàng để phân hóa tốt.'}
+    exam: {title: 'Cấu hình đề', gen: '✦ Generate & giao bài', hint: '<b>Đề kiểm tra:</b> tạo nhiều mã đề song song từ ngân hàng (trộn câu, đảo phương án), in kèm phiếu trả lời hoặc giao online cho lớp.'},
+    topic: {title: 'Cấu hình chuyên đề', gen: '✦ Tạo chuyên đề (worksheet / bài mẫu)', hint: '<b>Chuyên đề:</b> tạo 1 phiếu bài tập (worksheet) cho chuyên đề đã chọn — in không đáp án, hoặc in <b>bài mẫu</b> có đáp án và lời giải; có thể giao làm online hoặc bấm <b>“Mở luyện tập tự do”</b> để học sinh tự luyện chuyên đề này. Hãy tick chuyên đề ở khung ngân hàng bên dưới.'},
+    personal: {title: 'Cấu hình bài cá nhân hóa', gen: '✦ Tạo & giao bài cá nhân hóa', hint: '<b>Bài tập cá nhân hóa:</b> hệ thống tạo 3 mức (Củng cố · Tiêu chuẩn · Nâng cao) và <b>tự xếp từng học sinh vào mức phù hợp</b> theo điểm trung bình các bài đã nộp và tự luyện tập (học sinh chưa có điểm → mức Tiêu chuẩn). Cần đặt “Mức độ” cho câu hỏi trong ngân hàng để phân hóa tốt.'}
   };
   const applyKind = () => {
     const k = ($('.option.active') || {dataset: {}}).dataset.kind || 'exam', K = KINDS[k];
@@ -2748,17 +2773,20 @@ function initBuilder() {
   const renderBank = () => {
     const bank = S.bank || [], cnt = t => bank.filter(q => q.t === t).length, noans = bank.filter(q => !hasAns(q)).length;
     const sum = $('#bank-summary');
-    if (sum) sum.innerHTML = bank.length ? `Đang có <b>${bank.length}</b> câu: ${ORD.map(t => `${cnt(t)} ${TYN[t]}`).join(' · ')}${noans ? ` · <span style="color:#b91c1c">${noans} câu chưa có đáp án</span>` : ''}` : 'Chưa có câu hỏi nào. Bấm “Import PDF” để nạp đề (nhiều file, hàng trăm câu đều được).';
+    const st = $('#bank-stats');
+    if (st) st.innerHTML = `<div class="cfg-stat main"><b>${bank.length.toLocaleString('vi-VN')} câu</b><span>tổng số trong ngân hàng</span></div>` + [['mcq', 'Trắc nghiệm'], ['tf', 'Đúng / sai'], ['short', 'Trả lời ngắn'], ['essay', 'Tự luận']].map(([t, n]) => `<div class="cfg-stat"><b>${cnt(t).toLocaleString('vi-VN')}</b><span>${n}</span></div>`).join('');
+    if (sum) sum.innerHTML = bank.length ? (noans ? `<span style="color:#b91c1c">${noans} câu chưa có đáp án</span>` : 'Ngân hàng đã có đáp án đầy đủ') : 'Chưa có câu hỏi nào. Bấm “Import đề mới” để nạp đề (nhiều file, hàng trăm câu đều được).';
     const use = $('#cfg-use-bank') && $('#cfg-use-bank').checked && bank.length;
     const cc = cfg(), pool = bankPool(cc), pcnt = t => pool.filter(q => q.t === t).length;
-    if (sum && bank.length) sum.innerHTML += `<br>Phù hợp <b>${esc(cc.subject)} khối ${esc(cc.grade)}${cc.bankTopics.length ? ' · ' + cc.bankTopics.length + ' chuyên đề' : ''}</b>: <b>${pool.length}</b> câu`;
+    if (sum && bank.length) sum.innerHTML = `✓ Phù hợp <b>${esc(cc.subject)} khối ${esc(cc.grade)}${cc.bankTopics.length ? ' · ' + cc.bankTopics.length + ' chuyên đề' : ''}</b> · ${pool.length.toLocaleString('vi-VN')} câu` + (noans ? ` <span class="cfg-warn">· ${noans} câu chưa có đáp án</span>` : '');
     $$('[data-avail]').forEach(el => { el.textContent = use ? 'Phù hợp: ' + pcnt(el.dataset.avail) : ''; });
     // danh sách chuyên đề có trong ngân hàng (theo Môn + Khối đang chọn) để tick chọn nhiều
     const tc = new Map(); bankPool({...cc, bankTopics: []}).forEach(q => { const k = q.topic || ''; tc.set(k, (tc.get(k) || 0) + 1); });
     [...selTopics].forEach(t => { if (!tc.has(t)) selTopics.delete(t); });
     const tp = $('#topic-picks');
     if (tp) {
-      tp.innerHTML = use && tc.size ? `<div style="font-size:10px;font-weight:700;color:#334155;margin:2px 0 6px">Chọn chuyên đề lấy câu hỏi (tick nhiều chuyên đề; bỏ trống = lấy tất cả):</div><div style="display:flex;flex-wrap:wrap;gap:6px">${[...tc].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([t, n]) => `<label style="display:flex;gap:5px;align-items:center;font-size:11px;background:#fff;border:1px solid ${selTopics.has(t) ? '#2a2b86' : '#cbd5e1'};padding:4px 10px;border-radius:14px;cursor:pointer"><input type="checkbox" data-tp="${esc(t)}" ${selTopics.has(t) ? 'checked' : ''}> ${esc(t || '(Chưa gắn chuyên đề)')} <b style="color:#2a2b86">${n}</b> <button type="button" data-tpview="${esc(t)}" title="Xem chi tiết từng câu của chuyên đề này và sửa đáp án, dạng câu, lời giải" style="border:1px solid #a5aaf0;background:#eef0ff;color:#2a2b86;border-radius:10px;padding:1px 8px;font-size:10px;cursor:pointer">✏️ Xem / sửa</button></label>`).join('')}</div>` : '';
+      const tcard = $('#topic-card'); if (tcard) tcard.hidden = !(use && tc.size);
+      tp.innerHTML = use && tc.size ? `<div class="cfg-head"><span class="cfg-ico">☑</span><div><h3>Chọn chuyên đề lấy câu hỏi</h3><p>Tick nhiều chuyên đề cùng lúc; bỏ trống nghĩa là lấy tất cả câu hỏi trong ngân hàng</p></div></div><div class="pick-grid">${[...tc].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([t, n]) => `<label class="pick${selTopics.has(t) ? ' on' : ''}"><input type="checkbox" data-tp="${esc(t)}" ${selTopics.has(t) ? 'checked' : ''}><span class="pick-name">${esc(t || '(Chưa gắn chuyên đề)')}</span><span class="pick-n">${n}</span><button type="button" class="pick-link" data-tpview="${esc(t)}" title="Xem chi tiết từng câu của chuyên đề này và sửa đáp án, dạng câu, lời giải">Xem / sửa</button></label>`).join('')}</div>` : '';
       $$('[data-tpview]', tp).forEach(btn => btn.onclick = e => {   // xem / sửa chi tiết các câu của chuyên đề (theo Môn + Khối đang chọn) ngay trong màn quản lý ngân hàng
         e.preventDefault(); e.stopPropagation();
         const t = btn.dataset.tpview, ids = bankPool({...cfg(), bankTopics: []}).filter(q => (q.topic || '') === t).map(q => q.id);
@@ -2773,12 +2801,13 @@ function initBuilder() {
     const xp = $('#exam-picks');
     if (xp) {
       const cats = new Map(); ex.forEach(e => (cats.get(e.cat) || cats.set(e.cat, []).get(e.cat)).push(e));
-      xp.innerHTML = ex.size ? `<div style="font-size:10px;font-weight:700;color:#334155;margin:2px 0 6px">📑 Đề thi đã import — tick để lấy <u>nguyên đề</u> (mỗi đề tạo thành một mã đề, bỏ qua số câu ở trên):</div>${[...cats].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([cat, es]) => `<div style="margin-bottom:6px"><div style="font-size:11px;font-weight:700;color:#2a2b86;margin-bottom:3px">${esc(cat)}</div><div style="display:flex;flex-wrap:wrap;gap:6px">${es.sort((a, b) => a.no - b.no).map(e => `<label style="display:flex;gap:5px;align-items:center;font-size:11px;background:#fff;border:1px solid ${selExams.has(e.id) ? '#2a2b86' : '#cbd5e1'};padding:4px 10px;border-radius:14px;cursor:pointer"><input type="checkbox" data-ex="${esc(e.id)}" ${selExams.has(e.id) ? 'checked' : ''}> ${esc(e.name)} <b style="color:#2a2b86">${e.n} câu</b>${e.miss ? `<span style="color:#b91c1c" title="Số câu chưa có đáp án">· ${e.miss} thiếu ĐA</span>` : ''} <button type="button" data-exview="${esc(e.id)}" title="Xem chi tiết từng câu của đề này và sửa đáp án, dạng câu, lời giải" style="border:1px solid #a5aaf0;background:#eef0ff;color:#2a2b86;border-radius:10px;padding:1px 8px;font-size:10px;cursor:pointer">✏️ Xem / sửa</button></label>`).join('')}</div></div>`).join('')}` : '';
+      const xcard = $('#exam-card'); if (xcard) xcard.hidden = !ex.size;
+      xp.innerHTML = ex.size ? `<div class="cfg-head"><span class="cfg-ico folder">📁</span><div><h3>Đề thi đã import</h3><p>Tick đề để lấy nguyên đề — mỗi đề tạo thành một mã đề, bỏ qua số câu ở phần chuyên đề</p></div></div>${[...cats].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([cat, es]) => `<div class="pick-cat">${esc(cat)}</div><div class="pick-grid">${es.sort((a, b) => a.no - b.no).map(e => `<label class="pick${selExams.has(e.id) ? ' on' : ''}"><input type="checkbox" data-ex="${esc(e.id)}" ${selExams.has(e.id) ? 'checked' : ''}><span class="pick-name">${esc(e.name)}</span><span class="pick-n">${e.n} câu</span>${e.miss ? `<span class="pick-miss" title="Số câu chưa có đáp án">${e.miss} thiếu ĐA</span>` : ''}<button type="button" class="pick-link" data-exview="${esc(e.id)}" title="Xem chi tiết từng câu của đề này và sửa đáp án, dạng câu, lời giải">Xem / sửa</button></label>`).join('')}</div>`).join('')}` : '';
       $$('[data-exview]', xp).forEach(btn => btn.onclick = e => { e.preventDefault(); e.stopPropagation(); openBankManager(renderBank, {exam: btn.dataset.exview}); });   // xem / sửa chi tiết ngay trong màn quản lý ngân hàng
       $$('[data-ex]', xp).forEach(cb => cb.onchange = () => { if (cb.checked) selExams.add(cb.dataset.ex); else selExams.delete(cb.dataset.ex); renderBank(); });
     }
     if (sum && legacyCount()) {
-      sum.innerHTML += `<br><button class="btn btn-outline" id="legacy-go" style="margin-top:6px;padding:5px 10px;font-size:10px">⬆ Chuyển ${legacyCount()} câu cũ trên trình duyệt này lên máy chủ</button>`;
+      sum.innerHTML += `<br><button class="cfg-btn" id="legacy-go" style="margin-top:6px">⬆ Chuyển ${legacyCount()} câu cũ trên trình duyệt này lên máy chủ</button>`;
       $('#legacy-go').onclick = async () => { toast('Đang chuyển ngân hàng cũ lên máy chủ...'); try { const n = await migrateLegacy(); toast(`Đã chuyển ${n} câu lên máy chủ`); renderBank(); } catch (e) { toast(e.message); } };
     }
     syncLv();

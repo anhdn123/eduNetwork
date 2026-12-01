@@ -52,6 +52,43 @@ function visibilityDialog(p, done) {
   };
 }
 
+const URL_RE = /https?:\/\/[^\s<>"']+/g;
+// Chỉ nhận liên kết http(s); bỏ dấu câu dính ở cuối
+function urlsOf(t) { return [...new Set((String(t).match(URL_RE) || []).map(u => u.replace(/[.,;:!?)\]]+$/, '')))].slice(0, 3); }
+function linkify(t) {
+  return esc(t).replace(/https?:\/\/[^\s<>"']+/g, m => { const u = m.replace(/(&amp;)/g, '&'), tail = (u.match(/[.,;:!?)\]]+$/) || [''])[0], core = tail ? m.slice(0, m.length - tail.length) : m; return `<a href="${core}" target="_blank" rel="noopener noreferrer">${core}</a>${tail}`; }).replace(/\n/g, '<br>');
+}
+function ytId(u) {
+  try {
+    const x = new URL(u), h = x.hostname.replace(/^www\.|^m\./, '');
+    let id = '';
+    if (h === 'youtu.be') id = x.pathname.slice(1).split('/')[0];
+    else if (h === 'youtube.com' || h === 'youtube-nocookie.com') id = x.pathname === '/watch' ? x.searchParams.get('v') : (x.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})/) || [])[1];
+    return /^[\w-]{11}$/.test(id || '') ? id : '';
+  } catch (e) { return ''; }
+}
+// Xem trước liên kết: YouTube hiện ảnh bìa, bấm vào mới tải video (không tải gì từ bên ngoài khi chưa bấm); liên kết khác hiện thẻ tên miền
+function previews(t) {
+  const seen = new Set();
+  return urlsOf(t).map(u => {
+    const id = ytId(u);
+    if (id && seen.has(id)) return '';
+    if (id) seen.add(id);
+    if (id) return `<div class="yt-prev" data-yt="${id}" title="Bấm để xem video"><img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt="Video YouTube" loading="lazy"><span class="yt-play">▶</span></div>`;
+    let host = ''; try { host = new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+    return `<a class="link-prev" href="${esc(u)}" target="_blank" rel="noopener noreferrer"><span class="link-ico">🔗</span><span><b>${esc(host)}</b><small>${esc(u.length > 70 ? u.slice(0, 70) + '…' : u)}</small></span></a>`;
+  }).join('');
+}
+
+function editDialog(p, reload) {
+  const m = modal(`<h2>Sửa bài đăng</h2><label>Tiêu đề</label><input id="pe-title" maxlength="120" value="${esc(p.title || '')}"><label>Nội dung</label><textarea id="pe-text" rows="6" maxlength="5000" style="width:100%">${esc(p.text)}</textarea><label>Thẻ (cách nhau bằng dấu phẩy)</label><input id="pe-tags" value="${esc((p.tags || []).join(', '))}"><div class="lb-row" style="margin-top:12px"><button class="btn btn-blue" id="pe-ok">Lưu</button><button class="btn btn-outline" id="pe-x">Hủy</button></div>`);
+  $('#pe-x', m.b).onclick = () => m.close();
+  $('#pe-ok', m.b).onclick = async () => {
+    const text = $('#pe-text', m.b).value.trim(); if (!text) return toast('Nội dung không được để trống');
+    try { await api.patch('/api/posts/' + p.id, {title: $('#pe-title', m.b).value.trim(), text, tags: $('#pe-tags', m.b).value.split(',').map(s => s.trim()).filter(Boolean)}); m.close(); toast('Đã cập nhật bài đăng'); reload(); } catch (e) { toast(e.message); }
+  };
+}
+
 function card(p, me) {
   const mine = p.author.id === me.id, a = p.author;
   const file = p.file ? (isImg(p.file.name) ? `<a href="/api/files/${p.file.id}" target="_blank"><img src="/api/files/${p.file.id}" alt="${esc(p.file.name)}" style="max-width:100%;border-radius:10px;margin:8px 0"></a>`
@@ -59,11 +96,12 @@ function card(p, me) {
   return `<article class="feed-post card" data-id="${p.id}" id="post-${p.id}">
     <div class="post-head"><div class="mini-avatar ${AV[a.role] || ''}">${esc(LB.initials(a.name))}</div>
       <div class="post-author"><b><a href="teachers.html?id=${a.id}" style="color:inherit;text-decoration:none">${esc(a.name)}</a> · ${LB.ROLE_VN[a.role] || ''}</b><span>${timeAgo(p.created_at)} · ${esc(p.kind)} · ${visBadge(p)}</span></div>
-      ${p.can_edit && me.role !== 'student' && me.role !== 'parent' ? '<button class="small-action" data-a="vis" title="Chọn công khai hay riêng tư, chia sẻ cho lớp / người cụ thể" style="margin-left:auto">🔒 Quyền xem</button>' : ''}
+      ${p.can_edit ? '<button class="small-action" data-a="edit" title="Sửa nội dung bài đăng" style="margin-left:auto">✎ Sửa</button>' : ''}
+      ${p.can_edit && me.role !== 'student' && me.role !== 'parent' ? '<button class="small-action" data-a="vis" title="Chọn công khai hay riêng tư, chia sẻ cho lớp / người cụ thể" style="margin-left:6px">🔒 Quyền xem</button>' : ''}
       ${!mine ? `<button class="small-action" data-a="follow" style="margin-left:auto">${p.followed ? '✓ Đang theo dõi' : '+ Theo dõi'}</button>` : ''}
-      ${mine || me.role === 'admin' ? `<button class="post-more" data-a="del" title="Xóa bài đăng" style="${mine && !(p.can_edit && me.role !== 'student' && me.role !== 'parent') ? 'margin-left:auto' : ''}">🗑</button>` : ''}</div>
+      ${mine || me.role === 'admin' ? `<button class="post-more" data-a="del" title="Xóa bài đăng" style="margin-left:6px">🗑</button>` : ''}</div>
     ${p.title ? `<p class="post-text"><b>${esc(p.title)}</b></p>` : ''}
-    <p class="post-text">${esc(p.text).replace(/\n/g, '<br>')}</p>
+    <p class="post-text">${linkify(p.text)}</p>${previews(p.text)}
     ${p.tags.length ? `<div class="post-tags">${p.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}${file}
     <div class="post-stats"><span data-s="likes">♥ ${p.likes}</span><span data-s="cm">${p.comments} bình luận</span></div>
     <div class="post-actions"><button data-a="like" class="${p.liked ? 'lb-on' : ''}">${p.liked ? '♥ Đã thích' : '♡ Thích'}</button><button data-a="comment">◌ Bình luận</button><button data-a="share">↗ Chia sẻ</button><button data-a="save" class="${p.saved ? 'lb-on' : ''}">${p.saved ? '▣ Đã lưu' : '▢ Lưu'}</button></div>
@@ -86,6 +124,8 @@ async function commentsPanel(el, id) {
 
 function bind(host, me, reload) {
   host.onclick = async e => {
+    const yt = e.target.closest('[data-yt]');
+    if (yt) { yt.outerHTML = `<div class="yt-prev yt-on"><iframe src="https://www.youtube-nocookie.com/embed/${yt.dataset.yt}?autoplay=1&rel=0" title="Video YouTube" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`; return; }
     const b = e.target.closest('[data-a]'); if (!b) return;
     const el = b.closest('.feed-post'), id = +el.dataset.id;
     try {
@@ -94,6 +134,7 @@ function bind(host, me, reload) {
       else if (b.dataset.a === 'comment') await commentsPanel(el, id);
       else if (b.dataset.a === 'share') { const url = location.origin + '/index.html#post-' + id; try { await navigator.clipboard.writeText(url); toast('Đã sao chép liên kết bài viết'); } catch (er) { prompt('Sao chép liên kết:', url); } }
       else if (b.dataset.a === 'follow') { const uid = +(el.querySelector('.post-author a').href.split('id=')[1]); const r = await api.post('/api/follow/' + uid); toast(r.on ? 'Đã theo dõi' : 'Đã bỏ theo dõi'); reload(); }
+      else if (b.dataset.a === 'edit') { const post = (host.__posts || []).find(x => x.id === id); if (post) editDialog(post, reload); }
       else if (b.dataset.a === 'vis') { const post = (host.__posts || []).find(x => x.id === id); if (post) visibilityDialog(post, reload); }
       else if (b.dataset.a === 'del' && confirm('Xóa bài đăng này?')) { await api.del('/api/posts/' + id); el.remove(); toast('Đã xóa bài đăng'); }
     } catch (er) { toast(er.message); }

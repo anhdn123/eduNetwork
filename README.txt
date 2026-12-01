@@ -305,3 +305,7 @@ dùng bucket riêng tư, giữ khóa bí mật, và xem lại yêu cầu pháp l
    - Chỉ giáo viên sở hữu bài giao (hoặc quản trị) sửa được; câu tự luận không có đáp án để sửa. Mỗi lần sửa được ghi nhật ký.
    - PDF xuất từ Word đôi khi lưu vài dòng của trang SAI THỨ TỰ (ví dụ "Câu 1", "Câu 2" và phương án của chúng nằm cuối trang). Import tự phát hiện chỗ "nhảy ngược" bất thường trong luồng chữ (cùng một cột) và chèn các dòng đó về đúng vị trí theo tọa độ; trang nhiều cột giữ nguyên. Nhờ vậy câu bị lẫn vẫn nhận đúng dạng, đúng đáp án và cắt ảnh đủ công thức.
    - Lời giải chi tiết (chữ và ảnh cắt) cũng được ghép theo thứ tự trong phần khi đề đánh số lại từ 1 mỗi phần còn phần đáp án đánh số liên tục: Đ/S và trả lời ngắn không còn nhận nhầm lời giải của câu trắc nghiệm cùng số. Nhận cả dòng "Lời giải:" (có dấu hai chấm) đứng riêng một dòng. Phần cuối lời giải của đề trước sót ở đầu trang (trước "PHẦN I") không bị coi là một câu hỏi.
+
+Bảng tin: xem trước liên kết và sửa bài
+- Liên kết http(s) trong bài đăng bấm được; liên kết YouTube (youtu.be, watch, shorts, embed) hiện ảnh bìa, bấm vào mới tải video (youtube-nocookie.com). Liên kết khác hiện thẻ tên miền. Máy chủ không tải nội dung liên kết.
+- Tác giả (và quản trị) bấm "✎ Sửa" để đổi tiêu đề, nội dung, thẻ: PATCH /api/posts/<id> với title/text/tags (quyền xem và chia sẻ giữ nguyên nếu không gửi visibility).

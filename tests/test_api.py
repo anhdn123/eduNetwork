@@ -54,6 +54,9 @@ class Client:
     def post(self, p, b=None, **k):
         return self.call("POST", p, b or {}, **k)
 
+    def patch(self, p, b=None, **k):
+        return self.call("PATCH", p, b or {}, **k)
+
 
 def mcq(i, ans):
     return {"id": f"q{i}", "t": "mcq", "q": f"Câu {i}", "opts": ["a", "b", "c", "d"], "ans": ans, "sol": "giải"}
@@ -1580,6 +1583,14 @@ class ApiTest(unittest.TestCase):
         mine = {x["id"]: x for x in lan.get("/api/posts?mode=mine")[1]["posts"]}
         self.assertEqual([k["name"] for k in mine[p1]["shares"]["classes"]], ["RT1"])
         self.assertEqual((mine[p1]["visibility"], mine[p1]["can_edit"]), ("Riêng tư", True))
+        # sửa nội dung bài (tác giả), người khác không sửa được; quyền xem/chia sẻ giữ nguyên
+        self.assertEqual(lan.patch(f"/api/posts/{p1}", {"text": "Xem https://youtu.be/dQw4w9WgXcQ", "title": "Mới", "tags": ["a", " ", "b"]})[0], 200)
+        self.assertEqual(lan.patch(f"/api/posts/{p1}", {"text": "  "})[0], 400)
+        self.assertEqual(binh.patch(f"/api/posts/{p1}", {"text": "hack"})[0], 404)
+        self.assertEqual(s1.patch(f"/api/posts/{p1}", {"text": "hack"})[0], 404)
+        e1 = {x["id"]: x for x in lan.get("/api/posts?mode=mine")[1]["posts"]}[p1]
+        self.assertEqual((e1["title"], e1["text"], e1["tags"], e1["visibility"]), ("Mới", "Xem https://youtu.be/dQw4w9WgXcQ", ["a", "b"], "Riêng tư"))
+        self.assertEqual([k["name"] for k in e1["shares"]["classes"]], ["RT1"])
         seen = {x["id"]: x for x in s1.get("/api/posts?mode=latest")[1]["posts"]}
         self.assertEqual((seen[p1]["visibility"], seen[p1]["shares"], seen[p1]["can_edit"]), ("Riêng tư", None, False))
         self.assertIsNotNone({x["id"]: x for x in adm.get("/api/posts?mode=latest")[1]["posts"]}[p1]["shares"])
