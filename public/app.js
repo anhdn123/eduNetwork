@@ -573,7 +573,7 @@ function extractAns0(seg) {
 
 // Câu hỏi được in lại nguyên văn (có đủ phương án A. B. C. D.; đáp án đúng có thể bị khoanh tròn nên mất dấu chấm) và dòng “Lời giải” tách riêng
 const RESTATED_RE = /(?:^|\s)A\.\s[\s\S]*?\sB\.?\s[\s\S]*?\sC\.?\s[\s\S]*?\sD\.?\s/;
-const SOLMARK_RE = /\n[ \t]*Lời\s*giải[ \t]*(?:\n|$)/i;
+const SOLMARK_RE = /\n[ \t]*Lời\s*giải(?:\s*chi\s*tiết)?[ \t]*[:：]?[ \t]*(?:\n|$)/i;   // “Lời giải” hoặc “Lời giải:” đứng riêng một dòng
 const solAfterMarker = seg => { const m = SOLMARK_RE.exec(seg); return m ? seg.slice(m.index + m[0].length) : null; };
 
 // Đọc bảng đáp án cuối đề: "Câu 1. Chọn A", "1.A 2.B", hoặc bảng 2 dòng
@@ -812,6 +812,8 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
   }
   let marks = [...body.matchAll(/(?:^|\n)[ \t]*(?:Câu|Bài|Question)\s*(\d{1,3})\s*[:.)]/gi)];
   if (!marks.length) marks = [...body.matchAll(/(?:^|\n)[ \t]*(\d{1,3})\s*[.)]\s+(?=\S)/g)];
+  // Đầu file (trước tiêu đề “PHẦN I”) còn sót phần cuối lời giải của đề trước (“Câu 22: 4 / Lời giải: …” do cắt trang): không phải câu hỏi của đề này
+  if (secs.length) marks = marks.filter(m => m.index >= secs[0].i || !/Lời\s*giải/i.test(body.slice(m.index, secs[0].i)));
 
   // Bảng đáp án cuối đề (TN · Đ/S · TLN) là đáp án chuẩn: ưu tiên hơn đáp án suy ra từ phần lời giải. Mỗi loại chỉ dùng khi có đúng một bảng.
   const allKey = parseKey(key), keyEntries = allKey.filter(e => !e.tbl), byRun = new Map(), byNum = new Map(), tbl = {mcq: new Map(), tf: new Map(), short: new Map()};
@@ -857,6 +859,25 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
     sRuns = kr + 1;
   }
   const useSolRun = sRuns === r0 + 1;
+  // Đề đánh số lại từ 1 ở mỗi phần (Phần II: Câu 1–4, Phần III: Câu 1–6) trong khi đáp án / lời giải đánh số liên tục (13–16, 17–22):
+  // đổi số câu của đề sang số trong phần đáp án theo THỨ TỰ trong phần (chỉ khi tổng số câu các phần khớp số mục của phần đáp án) — dùng cho cả đáp án, lời giải chữ và ảnh lời giải.
+  const kNums = [...new Set([...allKey.map(e => e.n), ...solNum.keys()])].sort((a, b) => a - b);
+  let remap = null;
+  {
+    const secAt = i => { let s = ''; for (const x of secs) { if (x.i < i) s = x.t; else break; } return s; };
+    const pn = {mcq: new Set(), tf: new Set(), short: new Set()};
+    marks.forEach(mk => { const s = secAt(mk.index); if (pn[s]) pn[s].add(+mk[1]); });
+    const order = ['mcq', 'tf', 'short'].filter(k => pn[k].size);
+    if (order.length > 1 && kNums.length) {
+      let off = 0, need = false; const mp = {};
+      order.forEach(k => {
+        const nums = [...pn[k]].sort((a, b) => a - b), sl = kNums.slice(off, off + nums.length); off += nums.length;
+        mp[k] = new Map(nums.map((n, i) => [n, sl[i]]));
+        if (nums.some((n, i) => sl[i] !== n)) need = true;
+      });
+      if (need && off === kNums.length) remap = mp;
+    }
+  }
 
   const out = [], seen = new Set(); let prev = Infinity, run = -1, seenStruct = false;
   marks.forEach((mk, bi) => {
@@ -867,7 +888,8 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
     const hd = blk.search(/\n[ \t]*(?:Dạng\s*\d+\b|Chuyên\s*đề\s*\d+\b|CHỦ\s*ĐỀ\b|[A-D]\.\s+(?:Bài\s*tập|Lý\s*thuyết|Trắc\s*nghiệm|Tự\s*luận)|[IVX]+\.\s+[A-ZÀ-Ỵ]{3,})/);
     if (hd > 0) blk = blk.slice(0, hd);
     let sec = ''; for (const s of secs) { if (s.i < mk.index) sec = s.t; else break; }
-    const ke = useRun ? byRun.get(run + ':' + n) : byNum.get(n);
+    const kn = remap && remap[sec] && remap[sec].has(n) ? remap[sec].get(n) : n;   // số câu trong phần đáp án
+    const ke = useRun && !remap ? byRun.get(run + ':' + n) : byNum.get(kn);
     // khoảng dòng [a,b) của câu hỏi (không gồm phần "Đáp án/Lời giải" ghi ngay sau câu)
     let ra = 0, rb = 0, ss = null;
     if (hasLines) {
@@ -878,7 +900,7 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
         const se = endLine(startOff, mk.index + blk.length);   // lời giải viết ngay sau câu hỏi
         if (se > rb) ss = [[rb, se]];
       } else { const eo = mk.index + blk.length; rb = eo >= text.length ? nl.length + 1 + base : (body[eo] === '\n' ? lineOf(eo) + 1 : lineOf(eo)); }
-      if (!ss) { const kg = useSolRun ? solRun.get(run + ':' + n) : solNum.get(n); if (kg) ss = [kg]; }
+      if (!ss) { const kg = useSolRun && !remap ? solRun.get(run + ':' + n) : solNum.get(kn); if (kg) ss = [kg]; }
     }
     const mathy = blk.includes(MATHMARK), tt0 = TAIL_RE.exec(blk);
     const solMathy = !!tt0 && blk.slice(tt0.index).split(MATHMARK).length > 3;   // lời giải ngay sau câu chứa công thức (font ký hiệu)
@@ -886,13 +908,13 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
     // không có tiêu đề chữ: "Bài N." → tự luận; "Câu N." không phương án đứng sau câu trắc nghiệm/đúng-sai → trả lời ngắn
     const infer = /^\s*Bài/i.test(mk[0]) ? 'essay' : (seenStruct ? 'short' : '');
     const parsed = parseBlock(blk, sec, ke, infer);
-    const stx = useSolRun ? solTxtRun.get(run + ':' + n) : solTxtNum.get(n);
+    const stx = useSolRun && !remap ? solTxtRun.get(run + ':' + n) : solTxtNum.get(kn);
     if (stx && stx.text) parsed.forEach(q => { if (!q.sol) { q.sol = stx.text; if (stx.bad) q.solBad = true; } });
     parsed.forEach(q => {
       // chỉ áp bảng đáp án đúng loại với phần chứa câu (câu số 3 của phần Đ/S không được nhận đáp án câu 3 của phần trắc nghiệm)
-      if (q.t === 'mcq' && (!sec || sec === 'mcq') && tbl.mcq.has(n) && tbl.mcq.get(n).l) q.ans = 'ABCD'.indexOf(tbl.mcq.get(n).l);
-      else if (isTfg(q) && (!sec || sec === 'tf') && tbl.tf.has(n)) { const g = tbl.tf.get(n).tfg; q.ans = ['a', 'b', 'c', 'd'].map(c => g[c] ? 0 : 1); }
-      else if (q.t === 'short' && (!sec || sec === 'short') && tbl.short.has(n) && tbl.short.get(n).val != null) q.ans = tbl.short.get(n).val;
+      if (q.t === 'mcq' && (!sec || sec === 'mcq') && tbl.mcq.has(kn) && tbl.mcq.get(kn).l) q.ans = 'ABCD'.indexOf(tbl.mcq.get(kn).l);
+      else if (isTfg(q) && (!sec || sec === 'tf') && tbl.tf.has(kn)) { const g = tbl.tf.get(kn).tfg; q.ans = ['a', 'b', 'c', 'd'].map(c => g[c] ? 0 : 1); }
+      else if (q.t === 'short' && (!sec || sec === 'short') && tbl.short.has(kn) && tbl.short.get(kn).val != null) q.ans = tbl.short.get(kn).val;
     });
     parsed.forEach(q => { q._sec = sec; });   // phần chứa câu (dùng khi ghép bảng đáp án theo thứ tự)
     if (parsed.some(q => q.t === 'mcq' || isTfg(q))) seenStruct = true;
@@ -910,7 +932,7 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
       if (!q.q) return;
       if (mathy) q.warn = true;
       if (hasLines) q._rs = aLines ? [[ra, aLines[0]], [aLines[q.grp], q.grp < 3 ? aLines[q.grp + 1] : rb]] : [[ra, rb]];
-      if (q.t === 'mcq') { const og = useSolRun ? optRun.get(run + ':' + n) : optNum.get(n); if (og) q._os = og; }   // vùng phương án trong phần lời giải (dò phương án gạch chân)
+      if (q.t === 'mcq') { const og = useSolRun && !remap ? optRun.get(run + ':' + n) : optNum.get(kn); if (og) q._os = og; }   // vùng phương án trong phần lời giải (dò phương án gạch chân)
       if (ss && String(q.sol || '').replace(/<[^>]*>|&nbsp;|\s/g, '').length) q._ss = ss;   // chỉ cắt khi đoạn đó thực sự có lời giải
       if (q.sol && (solMathy || (ke && ke.a && ke.a.solBad) || solGarbled(q))) q.solBad = true;
       delete q.grp;
