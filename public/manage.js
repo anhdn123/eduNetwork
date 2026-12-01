@@ -802,8 +802,34 @@ async function viewSubmission(id, onSaved) {
       const grader = ok == null ? `<div style="margin-top:6px;font-size:12px">Điểm giáo viên chấm (0–1): <input type="number" min="0" max="1" step="0.25" data-g="${i}" value="${man == null ? '' : man}" style="width:80px;padding:5px;border:1px solid var(--line);border-radius:6px"></div>` : '';
       return `<div class="q-item"><div class="qn">Câu ${i + 1}. ${X.qBody(q)} ${ok == null ? (man == null ? '<span class="pill warn">Chờ chấm</span>' : `<span class="pill ok">${fmtScore(man)} điểm</span>`) : ok === 1 ? '<span class="pill ok">Đúng</span>' : ok > 0 ? `<span class="pill warn">${ok} điểm</span>` : '<span class="pill bad">Sai</span>'}</div>
       <div style="font-size:12px;white-space:pre-wrap">Học sinh trả lời: <b>${given(q, s.answers[i])}</b>${ok == null ? '' : ` · Đáp án: <b>${esc(X.ansText(q))}</b>`}</div>${grader}
+      ${q.t === 'mcq' || q.t === 'tf' || q.t === 'short' ? `<div style="margin-top:6px"><button class="btn btn-outline sm" data-fix="${i}" title="Đáp án trong đề sai? Sửa luôn tại đây — hệ thống chấm lại các bài đã nộp">✎ Sửa đáp án</button></div><div data-fixbox="${i}" hidden></div>` : ''}
       ${q.solImg || q.sol ? `<details style="margin-top:6px;font-size:12px"><summary style="cursor:pointer;color:#166534;font-weight:700">📘 Lời giải chi tiết</summary><div class="sol" style="margin-top:4px">${X.solBody(q)}</div></details>` : ''}</div>`; }).join('')}</div>
     ${manualN ? '<div class="lb-row" style="margin-top:12px"><button class="btn btn-blue" id="gsave">Lưu điểm chấm tay</button></div>' : ''}`, true);
+  $$('[data-fix]', m.b).forEach(b => b.onclick = () => {
+    const i = +b.dataset.fix, q = s.questions[i], box = $(`[data-fixbox="${i}"]`, m.b);
+    if (!box.hidden) { box.hidden = true; return; }
+    const cur = q.ans, sel = 'padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px';
+    let form;
+    if (q.t === 'mcq') form = (q.opts || []).map((o, k) => `<label style="display:block;font-size:12px;margin:2px 0"><input type="radio" name="fx${i}" value="${k}" ${cur === k ? 'checked' : ''}> <b>${(q.opts || []).length === 2 ? '' : 'ABCD'[k] + '.'}</b> ${esc(String(o).replace(/<[^>]*>/g, ' ').slice(0, 60)) || '(đáp án dạng ảnh)'}</label>`).join('');
+    else if (q.t === 'tf') form = (q.sts || []).map((_, k) => `<label style="font-size:12px;margin-right:12px">${'abcd'[k]}) <select data-tf="${k}" style="${sel}"><option value="0" ${Array.isArray(cur) && cur[k] === 0 ? 'selected' : ''}>Đúng</option><option value="1" ${Array.isArray(cur) && cur[k] === 1 ? 'selected' : ''}>Sai</option></select></label>`).join('');
+    else form = `<input data-short value="${esc(String(cur == null ? '' : cur))}" maxlength="60" placeholder="Đáp án đúng (một số)" style="${sel};width:200px">`;
+    box.innerHTML = `<div style="border:1px solid #fcd9a6;background:#fffaf0;border-radius:10px;padding:10px;margin-top:6px"><b style="font-size:12px">Chọn đáp án ĐÚNG của câu ${i + 1}</b><div style="margin:6px 0">${form}</div>
+      <div style="font-size:11px;color:#92400e;margin-bottom:6px">Đáp án mới được cập nhật ở ngân hàng, mọi đề đã giao và bài tự luyện có câu này; các bài đã nộp được chấm lại ngay.</div>
+      <div class="lb-row"><button class="btn btn-blue sm" data-fixgo>Cập nhật & chấm lại</button><button class="btn btn-outline sm" data-fixx>Hủy</button></div></div>`;
+    box.hidden = false;
+    $('[data-fixx]', box).onclick = () => { box.hidden = true; };
+    $('[data-fixgo]', box).onclick = async () => {
+      let answer;
+      if (q.t === 'mcq') { const r = $(`input[name="fx${i}"]:checked`, box); if (!r) return toast('Hãy chọn đáp án đúng'); answer = +r.value; }
+      else if (q.t === 'tf') answer = $$('[data-tf]', box).map(x => +x.value);
+      else { answer = $('[data-short]', box).value.trim(); if (!answer) return toast('Hãy nhập đáp án đúng'); }
+      try {
+        const r = await api.post(`/api/submissions/${id}/fix-answer`, {qi: i, answer}), f = r.affected;
+        toast(`Đã sửa đáp án. Chấm lại ${f.submissions} bài đã nộp (${f.changed} bài đổi điểm).`);
+        m.close(); if (onSaved) onSaved(); viewSubmission(id, onSaved).catch(fail);
+      } catch (e) { fail(e); }
+    };
+  });
   const sv = $('#gsave', m.b); if (sv) sv.onclick = async () => {
     const grades = {}; $$('[data-g]', m.b).forEach(inp => { grades[inp.dataset.g] = inp.value === '' ? null : Math.min(1, Math.max(0, +inp.value)); });
     try { const r = await api.post(`/api/submissions/${id}/grade`, {grades}); toast(`Đã lưu — điểm mới ${fmtScore(r.score10)}/10`); m.close(); if (onSaved) onSaved(); } catch (e) { fail(e); }

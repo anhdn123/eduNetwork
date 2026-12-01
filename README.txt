@@ -297,3 +297,9 @@ dùng bucket riêng tư, giữ khóa bí mật, và xem lại yêu cầu pháp l
    - Import đọc được bảng đáp án của đề thi cấu trúc mới (cuối file, dưới tiêu đề "PHẦN ĐÁP ÁN" / "ĐÁP ÁN"): Phần 1 "Câu 1 2 3 … 12" + "Chọn C C D …"; Phần 2 "Câu 13 14 15 16" + 4 hàng "a) Đ Đ Đ S", "b) …", "c) …", "d) …" (mỗi CỘT là một câu); Phần 3 "Câu 17 18 …" + "Chọn 4 14,8 …". Nhãn dòng đáp án có thể là Chọn / Đáp án / ĐA / Kết quả / Đáp số. Ô bị ngắt thành nhiều dòng vẫn đọc được. Dạng cũ ("Câu a) b) c) d)" + mỗi dòng một câu) vẫn dùng như trước.
    - File gồm NHIỀU ĐỀ mỗi đề kèm đáp án riêng ("Đề số 1 … PHẦN ĐÁP ÁN … PHẦN LỜI GIẢI … Đề số 2 …"): tự tách theo các dòng "Đề số n" và đọc từng đề với đáp án riêng (ví dụ file "10 đề thi học kỳ 1 Toán 9": 110 câu, đủ đáp án). Khi chọn "Đây là các đề thi" thì mỗi đề được lưu thành một đề riêng.
    - Đề đánh số lại từ 1 ở mỗi phần (Phần II: Câu 1–4, Phần III: Câu 1–6) trong khi bảng đáp án đánh số liên tục (13–16, 17–22): ghép theo thứ tự trong phần (chỉ khi số câu của phần bằng số mục trong bảng). Đánh số khớp nhau thì ghép trực tiếp theo số câu như cũ.
+
+28. SỬA ĐÁP ÁN NGAY KHI XEM BÀI LÀM
+   - Giáo viên mở Bài đã giao → Kết quả → Xem bài: mỗi câu trắc nghiệm / đúng-sai / trả lời ngắn có nút "✎ Sửa đáp án". Chọn đáp án ĐÚNG rồi bấm "Cập nhật & chấm lại".
+   - Đáp án mới được sửa ở ngân hàng câu hỏi, mọi đề đã giao (kể cả mã đề đã đảo phương án) và bài tự luyện của học sinh có câu đó; tất cả bài đã nộp được chấm lại ngay (điểm chấm tay câu tự luận được giữ). Học sinh xem lại bài sẽ thấy điểm và đáp án mới.
+   - Câu không có mã trong ngân hàng (đề cũ): chỉ sửa trong đề đã giao và chấm lại các bài cùng mã đề.
+   - Chỉ giáo viên sở hữu bài giao (hoặc quản trị) sửa được; câu tự luận không có đáp án để sửa. Mỗi lần sửa được ghi nhật ký.

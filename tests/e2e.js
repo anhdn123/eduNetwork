@@ -448,6 +448,12 @@ process.on('exit', cleanup);
     await shot('e2e_teacher_results');
     await click('[data-sub]'); await waitFor("/Bài làm của/.test(document.body.innerText)", 8, 'xem bài làm');
     check('xem chi tiết bài làm', true);
+    // sửa đáp án ngay trong màn xem bài làm: bấm “Sửa đáp án” hiện khung chọn đáp án đúng; chọn rồi cập nhật thì bài được chấm lại
+    check('xem bài làm có nút “✎ Sửa đáp án” cho câu chấm tự động', (await ev("document.querySelectorAll('[data-fix]').length")) >= 1);
+    await click('[data-fix]'); await waitFor("document.querySelector('[data-fixgo]')", 6, 'khung sửa đáp án');
+    await ev(`(() => { const b = document.querySelector('[data-fixbox]:not([hidden])'); const r = b.querySelector('input[type=radio]'); if (r) r.click(); else { const t = b.querySelector('[data-short]'); if (t) { t.value = '1'; } } })()`);
+    await click('[data-fixgo]'); await waitFor("/Đã sửa đáp án/.test(document.body.innerText)", 8, 'sửa đáp án và chấm lại');
+    check('sửa đáp án từ màn xem bài làm: thông báo đã chấm lại', true);
     await ev('document.querySelector(".lb-overlay") && document.querySelector(".lb-overlay").remove()');
     await click('[data-tab=classes]'); await waitFor("document.querySelector('[data-pr]')", 8, 'cột tự luyện tập');
     check('giáo viên thấy học sinh đã luyện tập 1 lần (kết quả về server dù học sinh dùng máy khác)', /1 lần/.test(await ev("document.querySelector('[data-pr]').innerText")), await ev("document.querySelector('[data-pr]').innerText"));

@@ -1802,6 +1802,67 @@ class ApiTest(unittest.TestCase):
                     os.environ[k] = v
             srv.shutdown()
 
+    def test_zz_fix_answer_from_submission(self):
+        """Giáo viên xem bài làm thấy đáp án sai → sửa ngay: ngân hàng + đề đã giao (kể cả mã đề đảo phương án) được sửa, mọi bài đã nộp chấm lại; điểm chấm tay tự luận được giữ; kiểm tra quyền và dữ liệu."""
+        lan, binh = self.C(), self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        binh.post("/api/login", {"username": "binh", "password": self.__class__.binh_pw})
+        cid = lan.post("/api/classes", {"name": "SUAKQ", "grade": "9"})[1]["id"]
+        accs = lan.post("/api/students/bulk", {"class_id": cid, "rows": ["Sửa Một", "Sửa Hai"]})[1]["accounts"]
+        A, B = accs[0]["id"], accs[1]["id"]
+        q1 = {"id": "fx1", "t": "mcq", "q": "Hai lần mười là", "opts": ["10", "20", "30", "40"], "ans": 0}           # đáp án thật là “20” nhưng đang lưu sai
+        q2 = {"id": "fx2", "t": "tf", "q": "Xét các ý", "sts": ["a", "b", "c", "d"], "ans": [0, 0, 0, 0]}          # thật [0,1,0,1]
+        q3 = {"id": "fx3", "t": "short", "q": "Bảy cộng không", "ans": "5"}                                           # thật “7”
+        q4 = {"t": "mcq", "q": "Câu đề cũ không có mã", "opts": ["x", "y", "z", "w"], "ans": 0}                       # không có mã trong ngân hàng
+        q5 = {"id": "fx5", "t": "essay", "q": "Tự luận"}
+        lan.post("/api/bank/sync", {"upsert": [q1, q2, q3]})
+        q1b = {**q1, "opts": ["40", "30", "20", "10"], "ans": 3}
+        body = {"title": "Sửa đáp án", "class_id": cid, "dist_mode": "manual", "duration_min": 0, "max_attempts": 1, "show_result": True, "variation_map": {str(A): 0, str(B): 1},
+                "exam": {"title": "Sửa đáp án", "variations": [{"code": "M1", "questions": [q1, q2, q3, q4, q5]}, {"code": "M2", "questions": [q1b, q2, q3, q4, q5]}]}}
+        st, r = lan.post("/api/assignments", body)
+        self.assertEqual(st, 200, r)
+        aid = r["id"]
+        sa, sb = self.C(), self.C()
+        sa.post("/api/login", {"username": accs[0]["username"], "password": accs[0]["password"]})
+        sb.post("/api/login", {"username": accs[1]["username"], "password": accs[1]["password"]})
+        sa.post(f"/api/assignments/{aid}/start")
+        ra = sa.post(f"/api/assignments/{aid}/submit", {"answers": [1, [0, 1, 0, 1], "7", 0, "bài tự luận"]})[1]   # A làm đúng theo đáp án thật
+        sb.post(f"/api/assignments/{aid}/start", {})
+        rb = sb.post(f"/api/assignments/{aid}/submit", {"answers": [2, [0, 0, 0, 0], "5", 0, "bài"]})[1]            # B (mã đề 2) chọn “20” = đúng thật
+        sub_a, sub_b = ra["submission_id"], rb["submission_id"]
+        self.assertEqual((ra["score"], rb["score"]), (1.25, 3))                                                     # A: q4 đúng + đúng/sai 2 ý (0,25); B: q2, q3, q4 đúng
+        self.assertEqual(lan.post(f"/api/submissions/{sub_a}/grade", {"grades": {"4": 0.5}})[0], 200)                  # chấm tay câu tự luận của A: 0,5 điểm
+        self.assertEqual(lan.get(f"/api/submissions/{sub_a}")[1]["score"], 1.75)
+        # quyền và dữ liệu
+        self.assertEqual(sa.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 0, "answer": 1})[0], 403)             # học sinh không sửa được
+        self.assertEqual(binh.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 0, "answer": 1})[0], 404)           # giáo viên khác
+        self.assertEqual(lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 4, "answer": "x"})[0], 400)          # tự luận
+        self.assertEqual(lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 99, "answer": 1})[0], 400)
+        self.assertEqual(lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 0, "answer": 9})[0], 400)            # phương án không có
+        self.assertEqual(lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 1, "answer": [0, 1]})[0], 400)       # đúng/sai phải đủ 4 ý
+        self.assertEqual(lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 2, "answer": "  "})[0], 400)
+        # sửa câu 1 (trắc nghiệm): chọn phương án “20” ở mã đề của A (vị trí B) → mã đề 2 (đã đảo) cũng sửa theo nội dung
+        st, r1 = lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 0, "answer": 1})
+        self.assertEqual(st, 200, r1)
+        self.assertEqual((r1["affected"]["bank"], r1["affected"]["exams"], r1["affected"]["submissions"]), (1, 1, 2))
+        self.assertEqual(r1["score"], 2.75)                                                                           # thêm q1 đúng; điểm chấm tay 0,5 được giữ
+        self.assertEqual(lan.get(f"/api/submissions/{sub_b}")[1]["score"], 4)                                         # B: q1 vẫn đúng, nay đáp án đã là “20”
+        bank = {q["id"]: q for q in lan.get("/api/bank")[1]["questions"]}
+        self.assertEqual(bank["fx1"]["ans"], 1)
+        # sửa đúng/sai và trả lời ngắn
+        self.assertEqual(lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 1, "answer": [0, 1, 0, 1]})[0], 200)
+        st, r3 = lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 2, "answer": " 7 "})
+        self.assertEqual(st, 200, r3)
+        self.assertEqual(r3["score"], 4.5)
+        got_b = lan.get(f"/api/submissions/{sub_b}")[1]
+        self.assertEqual(got_b["score"], 2.25)                                                                        # B: q1 ✓, q2 còn 2 ý đúng (0,25), q3 (“5”) nay sai, q4 ✓
+        self.assertEqual([d.get("score") for d in got_b["details"]][:4], [1, 0.25, 0, 1])
+        # câu không có mã: chỉ sửa trong đề đã giao, chấm lại các bài cùng mã đề
+        st, r4 = lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 3, "answer": 1})
+        self.assertEqual(st, 200, r4)
+        self.assertEqual((r4["affected"]["bank"], r4["affected"]["exams"]), (0, 1))
+        self.assertEqual(r4["score"], 3.5)                                                                            # q4 nay đáp án “y” → A chọn A (x) sai
+
     def test_zz_attendance_rules(self):
         """Học sinh mới tạo vẫn có lịch; phút đi muộn; chốt điểm danh; phạt muộn và thưởng điểm theo quy tắc từng tháng."""
         import datetime as dt

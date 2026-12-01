@@ -917,6 +917,46 @@ def recompute_score(con, sub):
     return round(total, 2), mx
 
 
+@route("POST", r"/api/submissions/(\d+)/fix-answer", TEACHER_ROLES)
+def r_sub_fix_answer(c):
+    """Giáo viên xem bài làm thấy đáp án sai → sửa luôn: đáp án mới được cập nhật ở ngân hàng, mọi đề đã giao và bài tự luyện có câu đó, rồi chấm lại tất cả bài đã nộp."""
+    s = c.con.execute("SELECT * FROM submissions WHERE id=?", (int(c.p[0]),)).fetchone()
+    if not s:
+        raise ApiError(404, "Không tìm thấy bài làm")
+    a = get_assignment(c.con, c.user, s["assignment_id"])
+    ex = c.con.execute("SELECT id, owner_id, variations FROM exams WHERE id=?", (a["exam_id"],)).fetchone()
+    vs = json.loads(ex["variations"])
+    qs = vs[s["variation"]]["questions"] if s["variation"] < len(vs) else []
+    qi = c.body.get("qi")
+    if isinstance(qi, bool) or not isinstance(qi, int) or not 0 <= qi < len(qs):
+        raise ApiError(400, "Số câu không hợp lệ")
+    q = qs[qi]
+    if q.get("t") not in ("mcq", "tf", "short"):
+        raise ApiError(400, "Câu tự luận không có đáp án để sửa (hãy chấm điểm tay)")
+    snap = {k: q[k] for k in ("t", "q", "img", "opts", "sts", "ans") if k in q}
+    new = _clean_answer(snap, c.body.get("answer"), "Đáp án mới")
+    qid = str(q.get("id") or "")
+    if qid:
+        fx = apply_answer_fix(c.con, ex["owner_id"], qid, snap, new)
+    else:   # câu không có mã trong ngân hàng (đề cũ): chỉ sửa trong chính mã đề này và chấm lại các bài cùng mã đề
+        fx = {"bank": 0, "exams": 0, "submissions": 0, "changed": 0, "practice": 0, "practice_changed": 0, "skipped": 0}
+        if not _set_key(q, snap, new):
+            raise ApiError(409, "Không áp dụng được đáp án này cho câu hỏi")
+        c.con.execute("UPDATE exams SET variations=? WHERE id=?", (json.dumps(vs, ensure_ascii=False), ex["id"]))
+        fx["exams"] = 1
+        for o in c.con.execute("SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE a.exam_id=? AND s.variation=? AND s.submitted_at IS NOT NULL", (ex["id"], s["variation"])).fetchall():
+            sc, mx, details = grading.grade(qs, json.loads(o["answers"] or "[]"), reveal=False)
+            c.con.execute("UPDATE submissions SET score=?, max_score=?, details=? WHERE id=?", (sc, mx, json.dumps(details, ensure_ascii=False), o["id"]))
+            sc2, mx2 = recompute_score(c.con, c.con.execute("SELECT * FROM submissions WHERE id=?", (o["id"],)).fetchone())
+            fx["submissions"] += 1
+            fx["changed"] += 1 if abs(sc2 - (o["score"] or 0)) > 1e-9 or mx2 != o["max_score"] else 0
+    if not fx["exams"]:
+        raise ApiError(409, "Không áp dụng được đáp án này cho đề đã giao")
+    audit(c.con, c.user["id"], "fix_answer", f"bài làm {s['id']} · câu {qi + 1} · chấm lại {fx['submissions']} bài ({fx['changed']} đổi điểm)")
+    fresh = c.con.execute("SELECT * FROM submissions WHERE id=?", (s["id"],)).fetchone()
+    return {"ok": True, "affected": fx, "score": fresh["score"], "max": fresh["max_score"], "score10": score10(fresh["score"] or 0, fresh["max_score"] or 0)}
+
+
 @route("POST", r"/api/submissions/(\d+)/grade", TEACHER_ROLES)
 def r_sub_grade(c):
     s = c.con.execute("SELECT * FROM submissions WHERE id=?", (int(c.p[0]),)).fetchone()
@@ -1570,9 +1610,10 @@ def apply_answer_fix(con, owner, qid, snap, new) -> dict:
                 continue
             sc, mx, details = grading.grade(qs, json.loads(s["answers"] or "[]"), reveal=False)   # chấm lại đúng cách lúc nộp bài (phần tự luận do giáo viên chấm riêng)
             out["submissions"] += 1
-            if abs(sc - (s["score"] or 0)) > 1e-9 or mx != s["max_score"]:
-                out["changed"] += 1
             con.execute("UPDATE submissions SET score=?, max_score=?, details=? WHERE id=?", (sc, mx, json.dumps(details, ensure_ascii=False), s["id"]))
+            sc2, mx2 = recompute_score(con, con.execute("SELECT * FROM submissions WHERE id=?", (s["id"],)).fetchone())   # cộng lại điểm giáo viên đã chấm tay (nếu có)
+            if abs(sc2 - (s["score"] or 0)) > 1e-9 or mx2 != s["max_score"]:
+                out["changed"] += 1
     for p in con.execute("SELECT p.* FROM practice p JOIN users u ON u.id=p.student_id JOIN classes k ON k.id=u.class_id WHERE k.owner_id=? AND p.questions LIKE ?", (owner, pat)).fetchall():
         qs, hit = json.loads(p["questions"]), False
         for q in qs:
