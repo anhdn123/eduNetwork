@@ -303,3 +303,4 @@ dùng bucket riêng tư, giữ khóa bí mật, và xem lại yêu cầu pháp l
    - Đáp án mới được sửa ở ngân hàng câu hỏi, mọi đề đã giao (kể cả mã đề đã đảo phương án) và bài tự luyện của học sinh có câu đó; tất cả bài đã nộp được chấm lại ngay (điểm chấm tay câu tự luận được giữ). Học sinh xem lại bài sẽ thấy điểm và đáp án mới.
    - Câu không có mã trong ngân hàng (đề cũ): chỉ sửa trong đề đã giao và chấm lại các bài cùng mã đề.
    - Chỉ giáo viên sở hữu bài giao (hoặc quản trị) sửa được; câu tự luận không có đáp án để sửa. Mỗi lần sửa được ghi nhật ký.
+   - PDF xuất từ Word đôi khi lưu vài dòng của trang SAI THỨ TỰ (ví dụ "Câu 1", "Câu 2" và phương án của chúng nằm cuối trang). Import tự phát hiện chỗ "nhảy ngược" bất thường trong luồng chữ (cùng một cột) và chèn các dòng đó về đúng vị trí theo tọa độ; trang nhiều cột giữ nguyên. Nhờ vậy câu bị lẫn vẫn nhận đúng dạng, đúng đáp án và cắt ảnh đủ công thức.

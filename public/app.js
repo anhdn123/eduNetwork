@@ -1060,6 +1060,30 @@ async function embedImages(qs) {
 /* ---- Đọc PDF: văn bản + toạ độ từng dòng (để cắt ảnh câu hỏi) ---- */
 const LAB_RE = /^\s*(?:Câu|Bài|Question)\s*\d+\s*[:.)]/i;
 const PAGENUM_RE = /^\s*(?:Trang|Page)?\s*\d{1,3}(?:\s*[\/\-–]\s*\d{1,3})?\s*[-–—]?\s*$/i;
+// Một số PDF (xuất từ Word) lưu vài dòng của trang SAI THỨ TỰ trong luồng chữ: ví dụ “Câu 1”, “Câu 2” và các phương án của chúng nằm ở CUỐI trang dù hiển thị ở đầu trang.
+// Phát hiện chỗ “nhảy ngược lên” bất thường (cùng một cột chữ) rồi chèn các dòng phía sau về đúng vị trí theo tọa độ dọc. Trang nhiều cột (nhảy sang cột phải) giữ nguyên.
+function reorderStray(pl, W) {
+  const L = pl;
+  for (let k = 1; k < L.length; k++) {
+    const a = L[k - 1], b = L[k];
+    if (a.text.trim() === '' || b.text.trim() === '') continue;
+    if (!(b.top - a.top > 60 && b.l < a.l + 80 && b.l < W * 0.4)) continue;
+    const main = L.slice(0, k), tail = L.slice(k);
+    // phần đuôi phải ngắn và cùng cột với phần chính (chân trang ở đầu luồng chữ, trang nhiều cột… thì bỏ qua, xét chỗ nhảy kế tiếp)
+    if (tail.length > 24 || tail.some(t => t.l > W * 0.55 && t.text.trim().length > 20)) continue;
+    tail.forEach(t => {
+      if (t.text.trim() === '') { main.push(t); return; }
+      let last = -1;   // vị trí dòng cuối cùng nằm CAO hơn (hoặc ngang) dòng cần chèn; đầu / chân trang nằm lẫn đầu luồng không ảnh hưởng
+      main.forEach((m, i) => { if (m.text.trim() !== '' && m.top >= t.top - 3) last = i; });
+      let j = last + 1;
+      // cùng một hàng: dòng bên trái đứng trước; các mảnh công thức ngắn (tử / mẫu, ngoặc hệ phương trình…) ở bên phải và quanh hàng đó cũng thuộc về câu này → chèn trước chúng để ảnh cắt đủ công thức
+      while (j > 0) { const m = main[j - 1], tl = m.text.trim().length, dy = Math.abs(m.top - t.top); if (!((tl > 0 && dy <= 3 && m.l > t.l + 2) || (tl <= 6 && dy <= 28 && m.l > t.l + 100))) break; j--; }
+      main.splice(j, 0, t);
+    });
+    return main;
+  }
+  return pl;
+}
 async function extractPdfText(file, onProgress, ocr, pdfOverride) {
   const lib = await getPdfLib();
   const pdf = pdfOverride || await lib.getDocument({data: new Uint8Array(await file.arrayBuffer())}).promise;
@@ -1102,6 +1126,7 @@ async function extractPdfText(file, onProgress, ocr, pdfOverride) {
       if (it.hasEOL) flush();
     }
     flush();
+    { const re = reorderStray(pl, vp1.width); if (re !== pl) { pl.length = 0; pl.push(...re); } }
     // trang không có lớp chữ (ảnh scan): đọc bằng OCR rồi xử lý như trang có chữ
     if (ocr && pl.reduce((n, l) => n + l.text.replace(/\s/g, '').length, 0) < 30) { const o = await ocr(p, page, H); if (o && o.length) { pl.length = 0; pl.push(...o); ocrPages++; } }
     pdata.push({p, pl, H, W: vp1.width});
