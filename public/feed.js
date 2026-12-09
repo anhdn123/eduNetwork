@@ -80,19 +80,89 @@ function previews(t) {
   }).join('');
 }
 
+// Chọn nhiều ảnh / tệp cho bài đăng: xem trước, bỏ từng tệp; ảnh lớn được thu nhỏ ngay trên trình duyệt (cạnh dài tối đa 1600px) cho nhẹ
+const ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.webp,.mp4,.txt,.zip', MAX_FILES = 10, MAX_MB = 15;
+const readB64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
+async function shrinkImage(f) {
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type) || f.size < 400 * 1024) return f;
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(f); });
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(img.src);
+    const png = f.type === 'image/png' && f.size < 1.5 * 1048576;   // ảnh chụp màn hình / sơ đồ nhỏ giữ PNG cho nét
+    const out = await new Promise(ok => cv.toBlob(ok, png ? 'image/png' : 'image/jpeg', 0.86));
+    if (!out || out.size >= f.size) return f;
+    return new File([out], png ? f.name : f.name.replace(/\.\w+$/, '') + '.jpg', {type: out.type});
+  } catch (e) { return f; }
+}
+function filePicker(host, existing) {
+  let keep = (existing || []).slice(), added = [];
+  host.innerHTML = `<div class="pf-grid"></div><label class="pf-add">＋ Thêm ảnh / tệp<input type="file" multiple accept="${ACCEPT}" hidden></label><div class="pf-hint">Tối đa ${MAX_FILES} tệp · mỗi tệp ${MAX_MB} MB · ảnh hiện thành album; link YouTube trong nội dung vẫn hiện video cùng ảnh</div>`;
+  const grid = $('.pf-grid', host), inp = $('input', host);
+  const tile = (src, name, i, kind) => `<div class="pf-tile">${src ? `<img src="${src}" alt="">` : `<div class="pf-doc">${esc((name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</div>`}<span class="pf-name">${esc(name)}</span><button type="button" data-rm="${kind}:${i}" title="Bỏ tệp này">✕</button></div>`;
+  const draw = () => {
+    grid.innerHTML = keep.map((f, i) => tile(isImg(f.name) ? '/api/files/' + f.id : '', f.name, i, 'k')).join('') + added.map((a, i) => tile(a.url, a.file.name, i, 'a')).join('');
+    $$('[data-rm]', grid).forEach(b => b.onclick = () => { const [k, i] = b.dataset.rm.split(':'); if (k === 'k') keep.splice(+i, 1); else { const x = added.splice(+i, 1)[0]; if (x.url) URL.revokeObjectURL(x.url); } draw(); });
+  };
+  inp.onchange = async () => {
+    const fs = [...inp.files]; inp.value = '';
+    for (const f0 of fs) {
+      if (keep.length + added.length >= MAX_FILES) { toast(`Mỗi bài tối đa ${MAX_FILES} tệp`); break; }
+      const f = isImg(f0.name) ? await shrinkImage(f0) : f0;
+      if (f.size > MAX_MB * 1048576) { toast(`“${f0.name}” lớn hơn ${MAX_MB} MB`); continue; }
+      added.push({file: f, url: isImg(f.name) ? URL.createObjectURL(f) : ''});
+    }
+    draw();
+  };
+  draw();
+  return {
+    count: () => keep.length + added.length,
+    async get() { return {keep_files: keep.map(f => f.id), files: await Promise.all(added.map(async a => ({name: a.file.name, data: await readB64(a.file)})))}; },
+  };
+}
+
+// Ảnh của bài hiện thành album (1 ảnh to, nhiều ảnh xếp lưới, quá 4 ảnh hiện “+n”); tệp khác hiện thành thẻ tải về
+function filesHtml(p) {
+  const fs = p.files || (p.file ? [p.file] : []), imgs = fs.filter(f => isImg(f.name)), docs = fs.filter(f => !isImg(f.name));
+  const shown = imgs.slice(0, 4), more = imgs.length - shown.length;
+  const album = imgs.length ? `<div class="post-album n${Math.min(imgs.length, 4)}">${shown.map((f, i) => `<a href="/api/files/${f.id}" target="_blank" class="pa-cell" data-gal="${p.id}:${i}"><img src="/api/files/${f.id}" alt="${esc(f.name)}" loading="lazy">${i === 3 && more > 0 ? `<span class="pa-more">+${more}</span>` : ''}</a>`).join('')}</div>` : '';
+  return album + docs.map(f => `<a class="post-file" href="/api/files/${f.id}" target="_blank" rel="noopener"><div class="resource-icon">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</div><div><b>${esc(f.name)}</b><div style="font-size:10px;color:#667085">${fsize(f.size)} · bấm để mở / tải về</div></div></a>`).join('');
+}
+
+// Xem ảnh của bài: phóng to, chuyển ảnh trước / sau
+function gallery(p, start) {
+  const imgs = (p.files || []).filter(f => isImg(f.name)); if (!imgs.length) return;
+  let i = start;
+  const m = modal(`<div class="pg-wrap"><img id="pg-img" alt=""><div class="lb-row" style="justify-content:space-between;margin-top:10px"><button class="btn btn-outline" id="pg-prev">‹ Trước</button><span id="pg-n" style="font-size:12px;color:#667085"></span><button class="btn btn-outline" id="pg-next">Sau ›</button></div></div>`);
+  const show = () => { $('#pg-img', m.b).src = '/api/files/' + imgs[i].id; $('#pg-n', m.b).textContent = `${i + 1} / ${imgs.length}`; $('#pg-prev', m.b).disabled = i === 0; $('#pg-next', m.b).disabled = i === imgs.length - 1; };
+  $('#pg-prev', m.b).onclick = () => { if (i > 0) { i--; show(); } };
+  $('#pg-next', m.b).onclick = () => { if (i < imgs.length - 1) { i++; show(); } };
+  show();
+}
+
 function editDialog(p, reload) {
-  const m = modal(`<h2>Sửa bài đăng</h2><label>Tiêu đề</label><input id="pe-title" maxlength="120" value="${esc(p.title || '')}"><label>Nội dung</label><textarea id="pe-text" rows="6" maxlength="5000" style="width:100%">${esc(p.text)}</textarea><label>Thẻ (cách nhau bằng dấu phẩy)</label><input id="pe-tags" value="${esc((p.tags || []).join(', '))}"><div class="lb-row" style="margin-top:12px"><button class="btn btn-blue" id="pe-ok">Lưu</button><button class="btn btn-outline" id="pe-x">Hủy</button></div>`);
+  const m = modal(`<h2>Sửa bài đăng</h2>
+    <label class="lb-field"><span>TIÊU ĐỀ (TUỲ CHỌN)</span><input id="pe-title" maxlength="120" value="${esc(p.title || '')}"></label>
+    <label class="lb-field"><span>NỘI DUNG (dán link YouTube để hiện video)</span><textarea id="pe-text" rows="6" maxlength="5000">${esc(p.text)}</textarea></label>
+    <label class="lb-field"><span>THẺ (CÁCH NHAU BẰNG DẤU PHẨY)</span><input id="pe-tags" value="${esc((p.tags || []).join(', '))}"></label>
+    <div class="lb-field"><span>ẢNH / TỆP ĐÍNH KÈM</span><div id="pe-files"></div></div>
+    <div class="lb-row" style="margin-top:12px"><button class="btn btn-blue" id="pe-ok">Lưu</button><button class="btn btn-outline" id="pe-x">Hủy</button></div>`);
+  const pick = filePicker($('#pe-files', m.b), p.files || (p.file ? [p.file] : []));
   $('#pe-x', m.b).onclick = () => m.close();
   $('#pe-ok', m.b).onclick = async () => {
     const text = $('#pe-text', m.b).value.trim(); if (!text) return toast('Nội dung không được để trống');
-    try { await api.patch('/api/posts/' + p.id, {title: $('#pe-title', m.b).value.trim(), text, tags: $('#pe-tags', m.b).value.split(',').map(s => s.trim()).filter(Boolean)}); m.close(); toast('Đã cập nhật bài đăng'); reload(); } catch (e) { toast(e.message); }
+    const btn = $('#pe-ok', m.b); btn.disabled = true;
+    try {
+      await api.patch('/api/posts/' + p.id, {title: $('#pe-title', m.b).value.trim(), text, tags: $('#pe-tags', m.b).value.split(',').map(s => s.trim()).filter(Boolean), ...(await pick.get())});
+      m.close(); toast('Đã cập nhật bài đăng'); reload();
+    } catch (e) { btn.disabled = false; toast(e.message); }
   };
 }
 
 function card(p, me) {
   const mine = p.author.id === me.id, a = p.author;
-  const file = p.file ? (isImg(p.file.name) ? `<a href="/api/files/${p.file.id}" target="_blank"><img src="/api/files/${p.file.id}" alt="${esc(p.file.name)}" style="max-width:100%;border-radius:10px;margin:8px 0"></a>`
-    : `<a class="post-file" href="/api/files/${p.file.id}" target="_blank" rel="noopener"><div class="resource-icon">${esc((p.file.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</div><div><b>${esc(p.file.name)}</b><div style="font-size:10px;color:#667085">${fsize(p.file.size)} · bấm để mở / tải về</div></div></a>`) : '';
+  const file = filesHtml(p);
   return `<article class="feed-post card" data-id="${p.id}" id="post-${p.id}">
     <div class="post-head"><div class="mini-avatar ${AV[a.role] || ''}">${esc(LB.initials(a.name))}</div>
       <div class="post-author"><b><a href="teachers.html?id=${a.id}" style="color:inherit;text-decoration:none">${esc(a.name)}</a> · ${LB.ROLE_VN[a.role] || ''}</b><span>${timeAgo(p.created_at)} · ${esc(p.kind)} · ${visBadge(p)}</span></div>
@@ -124,6 +194,8 @@ async function commentsPanel(el, id) {
 
 function bind(host, me, reload) {
   host.onclick = async e => {
+    const gal = e.target.closest('[data-gal]');
+    if (gal) { e.preventDefault(); const [pid, gi] = gal.dataset.gal.split(':').map(Number), post = (host.__posts || []).find(x => x.id === pid); if (post) gallery(post, gi); return; }
     const yt = e.target.closest('[data-yt]');
     if (yt) { yt.outerHTML = `<div class="yt-prev yt-on"><iframe src="https://www.youtube-nocookie.com/embed/${yt.dataset.yt}?autoplay=1&rel=0" title="Video YouTube" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`; return; }
     const b = e.target.closest('[data-a]'); if (!b) return;
@@ -146,27 +218,24 @@ function composer(me, done) {
   const m = modal(`<h2>Tạo bài đăng</h2>
     <label class="lb-field"><span>LOẠI NỘI DUNG</span><select id="ck">${kinds.map(k => `<option>${k}</option>`).join('')}</select></label>
     <label class="lb-field"><span>TIÊU ĐỀ (TUỲ CHỌN)</span><input id="ct" maxlength="120"></label>
-    <label class="lb-field"><span>NỘI DUNG</span><textarea id="cx" maxlength="5000" placeholder="Bạn muốn chia sẻ điều gì về giáo dục?"></textarea></label>
+    <label class="lb-field"><span>NỘI DUNG</span><textarea id="cx" maxlength="5000" placeholder="Bạn muốn chia sẻ điều gì về giáo dục? Dán link YouTube để hiện video ngay trong bài."></textarea></label>
     <label class="lb-field"><span>THẺ (CÁCH NHAU BẰNG DẤU PHẨY)</span><input id="cg" placeholder="Toán 9, Worksheet"></label>
-    <label class="lb-field"><span>FILE ĐÍNH KÈM (PDF, Word, PowerPoint, Excel, ảnh, video MP4 · tối đa 15 MB)</span><input id="cf" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.webp,.mp4,.txt,.zip"></label>
+    <div class="lb-field"><span>ẢNH / TỆP ĐÍNH KÈM (chọn nhiều ảnh cùng lúc · PDF, Word, PowerPoint, Excel, video MP4)</span><div id="cf"></div></div>
     <label class="lb-field"><span>AI XEM ĐƯỢC</span><select id="cv"><option value="Công khai">🌐 Công khai (publish) — mọi người xem được</option>${teacher ? '<option value="Riêng tư">🔒 Riêng tư — chỉ lớp / người được chia sẻ</option>' : '<option value="Người theo dõi">👥 Người theo dõi</option>'}</select></label>
     <div id="cshare" hidden></div>
     <p class="lb-note">Không đăng thông tin cá nhân của học sinh (họ tên đầy đủ, điểm số, ảnh) lên bảng tin công khai. Bài cần giữ riêng cho lớp hoặc người cụ thể thì chọn “Riêng tư”.</p>
     <div class="lb-row"><button class="btn btn-blue" id="cs">Đăng</button></div>`);
   let picker = null;
+  const files = filePicker($('#cf', m.b), []);
   $('#cv', m.b).onchange = async () => { const priv = $('#cv', m.b).value === 'Riêng tư'; $('#cshare', m.b).hidden = !priv; if (priv && !picker) picker = await sharePicker($('#cshare', m.b)); };
   $('#cs', m.b).onclick = async () => {
     const text = $('#cx', m.b).value.trim(); if (!text) return toast('Hãy nhập nội dung bài đăng');
     const priv = $('#cv', m.b).value === 'Riêng tư';
     if (priv && (!picker || !picker.count())) return toast('Bài riêng tư cần chọn ít nhất một lớp hoặc một người để chia sẻ');
-    const f = $('#cf', m.b).files[0]; let file = null;
-    if (f) {
-      if (f.size > 15 * 1048576) return toast('File lớn hơn 15 MB');
-      file = {name: f.name, data: await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(f); })};
-    }
     $('#cs', m.b).disabled = true;
     try {
-      await api.post('/api/posts', {kind: $('#ck', m.b).value, title: $('#ct', m.b).value.trim(), text, file,
+      const up = (await files.get()).files;
+      await api.post('/api/posts', {kind: $('#ck', m.b).value, title: $('#ct', m.b).value.trim(), text, files: up,
         tags: $('#cg', m.b).value.split(',').map(s => s.trim()).filter(Boolean).slice(0, 5), visibility: $('#cv', m.b).value, ...(priv ? picker.get() : {})});
       m.close(); toast('Đã đăng bài'); done();
     } catch (e) { $('#cs', m.b).disabled = false; toast(e.message); }

@@ -151,6 +151,13 @@ CREATE TABLE IF NOT EXISTS post_shares(              -- bài đăng "Riêng tư"
   target_id INTEGER NOT NULL,
   PRIMARY KEY(post_id, kind, target_id)
 );
+CREATE TABLE IF NOT EXISTS post_files(               -- nhiều ảnh / tệp đính kèm của một bài đăng (theo thứ tự hiển thị)
+  post_id INTEGER NOT NULL,
+  file_id INTEGER NOT NULL,
+  ord INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(post_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_post_files_file ON post_files(file_id);
 CREATE TABLE IF NOT EXISTS post_likes(post_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(post_id, user_id));
 CREATE TABLE IF NOT EXISTS post_saves(post_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(post_id, user_id));
 CREATE TABLE IF NOT EXISTS comments(
@@ -334,6 +341,9 @@ def init():
     # nâng cấp CSDL cũ: thêm cột số phút đi muộn cho bảng điểm danh
     if "late_min" not in [r[1] for r in con.execute("PRAGMA table_info(attendance)").fetchall()]:
         con.execute("ALTER TABLE attendance ADD COLUMN late_min INTEGER NOT NULL DEFAULT 0")
+    # bài đăng cũ chỉ có một tệp (posts.file_id) → chuyển sang bảng nhiều tệp (chạy lại an toàn)
+    con.execute("INSERT OR IGNORE INTO post_files(post_id, file_id, ord) SELECT id, file_id, 0 FROM posts WHERE file_id IS NOT NULL")
+    con.commit()
     hcols = [r[1] for r in con.execute("PRAGMA table_info(help_requests)").fetchall()]
     if hcols and "ai_pending" not in hcols:
         con.execute("ALTER TABLE help_requests ADD COLUMN ai_pending INTEGER NOT NULL DEFAULT 0")

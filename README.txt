@@ -309,3 +309,4 @@ dùng bucket riêng tư, giữ khóa bí mật, và xem lại yêu cầu pháp l
 Bảng tin: xem trước liên kết và sửa bài
 - Liên kết http(s) trong bài đăng bấm được; liên kết YouTube (youtu.be, watch, shorts, embed) hiện ảnh bìa, bấm vào mới tải video (youtube-nocookie.com). Liên kết khác hiện thẻ tên miền. Máy chủ không tải nội dung liên kết.
 - Tác giả (và quản trị) bấm "✎ Sửa" để đổi tiêu đề, nội dung, thẻ: PATCH /api/posts/<id> với title/text/tags (quyền xem và chia sẻ giữ nguyên nếu không gửi visibility).
+- Bài đăng có nhiều ảnh / tệp (tối đa 10, mỗi tệp 15 MB; ảnh lớn được thu nhỏ trên trình duyệt). Ảnh hiện thành album, bấm để xem lớn; link YouTube trong nội dung vẫn hiện video cùng ảnh. Khi sửa bài có thể bỏ từng ảnh hoặc thêm ảnh: PATCH /api/posts/<id> với keep_files (mã tệp giữ lại, theo thứ tự) và files (tệp mới). Dữ liệu cũ (posts.file_id) tự chuyển sang bảng post_files khi khởi động.

@@ -169,3 +169,24 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .pick-link:hover{text-decoration:underline}
 .pick-cat{margin:14px 0 8px;font-size:11px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:#b45309}
 @media(max-width:760px){.cfg-fields,.pick-grid{grid-template-columns:1fr}.cfg-stats{grid-template-columns:1fr 1fr}.cfg-stat.main{grid-column:1/-1}}
+
+/* Bài đăng: chọn nhiều ảnh / tệp và album ảnh */
+.pf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-bottom:8px}
+.pf-grid:empty{display:none}
+.pf-tile{position:relative;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#f8fafc;aspect-ratio:1}
+.pf-tile img{width:100%;height:100%;object-fit:cover;display:block}
+.pf-doc{display:grid;place-items:center;height:100%;font-weight:800;color:#2a2b86;font-size:15px}
+.pf-name{position:absolute;left:0;right:0;bottom:0;background:rgba(15,23,42,.6);color:#fff;font-size:10px;padding:2px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pf-tile button{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(15,23,42,.7);color:#fff;font-size:11px;cursor:pointer;line-height:22px;padding:0}
+.pf-add{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border:1px dashed #a5aaf0;border-radius:10px;color:#2a2b86;font-weight:700;font-size:12px;cursor:pointer;background:#f5f6ff}
+.pf-hint{font-size:10px;color:#94a3b8;margin-top:6px}
+.post-album{display:grid;gap:4px;margin:8px 0;border-radius:12px;overflow:hidden;max-width:520px}
+.post-album.n1{grid-template-columns:1fr}.post-album.n2{grid-template-columns:1fr 1fr}
+.post-album.n3{grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr}.post-album.n3 .pa-cell:first-child{grid-row:1/3}
+.post-album.n4{grid-template-columns:1fr 1fr}
+.pa-cell{position:relative;display:block;background:#f1f5f9;min-height:0}
+.post-album.n1 .pa-cell img{width:100%;max-height:520px;object-fit:contain;display:block;background:#f8fafc}
+.post-album:not(.n1) .pa-cell{aspect-ratio:1}.post-album.n3 .pa-cell:first-child{aspect-ratio:auto}
+.post-album:not(.n1) .pa-cell img{width:100%;height:100%;object-fit:cover;display:block}
+.pa-more{position:absolute;inset:0;display:grid;place-items:center;background:rgba(15,23,42,.55);color:#fff;font-size:26px;font-weight:800}
+.pg-wrap img{max-width:100%;max-height:72vh;display:block;margin:0 auto;border-radius:10px}

@@ -2749,8 +2749,37 @@ def post_shares_dict(con, pid):
     return {"classes": cl, "users": us}
 
 
+def post_files(con, pid):
+    return [dict(x) for x in con.execute("SELECT f.id, f.name, f.size FROM post_files pf JOIN files f ON f.id=pf.file_id WHERE pf.post_id=? ORDER BY pf.ord, f.id", (pid,)).fetchall()]
+
+
+def remove_file(con, fid):
+    f = con.execute("SELECT path FROM files WHERE id=?", (fid,)).fetchone()
+    if f:
+        try:
+            os.remove(os.path.join(db.UPLOAD_DIR, os.path.basename(f["path"])))
+        except OSError:
+            pass
+    con.execute("DELETE FROM files WHERE id=?", (fid,))
+    con.execute("DELETE FROM post_files WHERE file_id=?", (fid,))
+
+
+POST_MAX_FILES = 10
+
+
+def post_uploads(b):
+    """Tệp mới gửi kèm bài: danh sách `files` (nhiều ảnh) hoặc `file` (bản cũ, một tệp)."""
+    fs = b.get("files")
+    if fs is None:
+        fs = [b["file"]] if b.get("file") else []
+    if not isinstance(fs, list):
+        raise ApiError(400, "Danh sách tệp không hợp lệ")
+    return [f for f in fs if f]
+
+
 def post_dict(con, r, uid, role=None):
-    file = con.execute("SELECT id,name,size FROM files WHERE id=?", (r["file_id"],)).fetchone() if r["file_id"] else None
+    files = post_files(con, r["id"])
+    file = files[0] if files else None
     return {"id": r["id"], "kind": r["kind"], "title": r["title"], "text": r["text"], "tags": json.loads(r["tags"] or "[]"),
             "visibility": r["visibility"], "created_at": r["created_at"],
             "author": {"id": r["author_id"], "name": r["aname"], "role": r["arole"]},
@@ -2759,7 +2788,7 @@ def post_dict(con, r, uid, role=None):
             "saved": bool(con.execute("SELECT 1 FROM post_saves WHERE post_id=? AND user_id=?", (r["id"], uid)).fetchone()),
             "comments": con.execute("SELECT COUNT(*) n FROM comments WHERE post_id=?", (r["id"],)).fetchone()["n"],
             "followed": bool(con.execute("SELECT 1 FROM follows WHERE user_id=? AND target_id=?", (uid, r["author_id"])).fetchone()),
-            "file": dict(file) if file else None,
+            "file": file, "files": files,
             "can_edit": r["author_id"] == uid or role == "admin",
             "shares": post_shares_dict(con, r["id"]) if r["visibility"] == "Riêng tư" and (r["author_id"] == uid or role == "admin") else None}
 
@@ -2828,9 +2857,14 @@ def r_post_new(c):
         shares = clean_shares(c.con, u, b)
         if not shares:
             raise ApiError(400, "Bài riêng tư cần chia sẻ cho ít nhất một lớp hoặc một người")
-    fid = save_file(c.con, u["id"], b.get("file")) if b.get("file") else None
+    ups = post_uploads(b)
+    if len(ups) > POST_MAX_FILES:
+        raise ApiError(400, f"Mỗi bài đăng tối đa {POST_MAX_FILES} tệp")
+    fids = [save_file(c.con, u["id"], f) for f in ups]
     cur = c.con.execute("INSERT INTO posts(author_id,kind,title,text,tags,visibility,file_id,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                        (u["id"], kind, need_str(b, "title", 120, False), text, json.dumps(tags, ensure_ascii=False), vis, fid, db.now()))
+                        (u["id"], kind, need_str(b, "title", 120, False), text, json.dumps(tags, ensure_ascii=False), vis, fids[0] if fids else None, db.now()))
+    for k, fid in enumerate(fids):
+        c.con.execute("INSERT INTO post_files(post_id, file_id, ord) VALUES(?,?,?)", (cur.lastrowid, fid, k))
     set_shares(c.con, cur.lastrowid, shares)
     return {"id": cur.lastrowid}
 
@@ -2847,11 +2881,28 @@ def r_post_edit(c):
     if not p or (p["author_id"] != c.user["id"] and c.user["role"] != "admin"):
         raise ApiError(404, "Không tìm thấy bài đăng")
     b = c.body
-    if "text" in b or "title" in b or "tags" in b:
+    if any(k in b for k in ("text", "title", "tags", "keep_files", "files")):
         text = need_str(b, "text", 5000) if "text" in b else p["text"]
         title = need_str(b, "title", 120, False) if "title" in b else p["title"]
         tags = [str(t).strip()[:30] for t in (b.get("tags") or []) if str(t).strip()][:5] if "tags" in b else json.loads(p["tags"] or "[]")
         c.con.execute("UPDATE posts SET title=?, text=?, tags=? WHERE id=?", (title, text, json.dumps(tags, ensure_ascii=False), p["id"]))
+        if "keep_files" in b or "files" in b:   # ảnh / tệp: giữ các tệp cũ trong keep_files (theo thứ tự), bỏ tệp còn lại, thêm tệp mới vào cuối
+            old = [f["id"] for f in post_files(c.con, p["id"])]
+            keep = b.get("keep_files", old)
+            if not isinstance(keep, list) or any(isinstance(x, bool) or not isinstance(x, int) for x in keep):
+                raise ApiError(400, "Danh sách tệp giữ lại không hợp lệ")
+            keep = [x for x in dict.fromkeys(keep) if x in old]
+            ups = post_uploads(b)
+            if len(keep) + len(ups) > POST_MAX_FILES:
+                raise ApiError(400, f"Mỗi bài đăng tối đa {POST_MAX_FILES} tệp")
+            for fid in old:
+                if fid not in keep:
+                    remove_file(c.con, fid)
+            fids = keep + [save_file(c.con, p["author_id"], f) for f in ups]
+            c.con.execute("DELETE FROM post_files WHERE post_id=?", (p["id"],))
+            for k, fid in enumerate(fids):
+                c.con.execute("INSERT INTO post_files(post_id, file_id, ord) VALUES(?,?,?)", (p["id"], fid, k))
+            c.con.execute("UPDATE posts SET file_id=? WHERE id=?", (fids[0] if fids else None, p["id"]))
         audit(c.con, c.user["id"], "post_edit", f"#{p['id']}")
         if "visibility" not in b:
             return {"ok": True}
@@ -2878,15 +2929,9 @@ def r_post_del(c):
     p = c.con.execute("SELECT * FROM posts WHERE id=?", (int(c.p[0]),)).fetchone()
     if not p or (p["author_id"] != c.user["id"] and c.user["role"] != "admin"):
         raise ApiError(404, "Không tìm thấy bài đăng")
-    if p["file_id"]:
-        f = c.con.execute("SELECT path FROM files WHERE id=?", (p["file_id"],)).fetchone()
-        if f:
-            try:
-                os.remove(os.path.join(db.UPLOAD_DIR, f["path"]))
-            except OSError:
-                pass
-        c.con.execute("DELETE FROM files WHERE id=?", (p["file_id"],))
-    for t in ("post_likes", "post_saves", "comments", "post_shares"):
+    for fid in set([f["id"] for f in post_files(c.con, p["id"])] + ([p["file_id"]] if p["file_id"] else [])):
+        remove_file(c.con, fid)
+    for t in ("post_likes", "post_saves", "comments", "post_shares", "post_files"):
         c.con.execute(f"DELETE FROM {t} WHERE post_id=?", (p["id"],))
     c.con.execute("DELETE FROM posts WHERE id=?", (p["id"],))
     return {"ok": True}
@@ -2964,7 +3009,7 @@ def r_file(c):
     if not f:
         raise ApiError(404, "Không có file")
     if f["owner_id"] != c.user["id"] and c.user["role"] != "admin":
-        ok = c.con.execute("SELECT 1 FROM posts p WHERE p.file_id=:fid AND " + post_visible_sql(c.user), {"fid": f["id"], **post_vis_args(c.user)}).fetchone()
+        ok = c.con.execute("SELECT 1 FROM posts p WHERE (p.file_id=:fid OR EXISTS(SELECT 1 FROM post_files pf WHERE pf.post_id=p.id AND pf.file_id=:fid)) AND " + post_visible_sql(c.user), {"fid": f["id"], **post_vis_args(c.user)}).fetchone()
         if not ok:
             raise ApiError(404, "Không có file")
     p = os.path.join(db.UPLOAD_DIR, os.path.basename(f["path"]))
@@ -3094,7 +3139,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
                 raise ApiError(403, "Nguồn yêu cầu không hợp lệ")
-            if n > MAX_JSON and not (path in ("/api/posts", "/api/img") or path.startswith("/api/bank")):
+            if n > MAX_JSON and not (path in ("/api/posts", "/api/img") or path.startswith("/api/bank") or (method == "PATCH" and path.startswith("/api/posts/"))):
                 raise ApiError(413, "Dữ liệu gửi lên quá lớn")
             if raw:
                 try:

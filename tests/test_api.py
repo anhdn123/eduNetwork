@@ -57,6 +57,9 @@ class Client:
     def patch(self, p, b=None, **k):
         return self.call("PATCH", p, b or {}, **k)
 
+    def delete(self, p, **k):
+        return self.call("DELETE", p, **k)
+
 
 def mcq(i, ans):
     return {"id": f"q{i}", "t": "mcq", "q": f"Câu {i}", "opts": ["a", "b", "c", "d"], "ans": ans, "sol": "giải"}
@@ -1591,6 +1594,22 @@ class ApiTest(unittest.TestCase):
         e1 = {x["id"]: x for x in lan.get("/api/posts?mode=mine")[1]["posts"]}[p1]
         self.assertEqual((e1["title"], e1["text"], e1["tags"], e1["visibility"]), ("Mới", "Xem https://youtu.be/dQw4w9WgXcQ", ["a", "b"], "Riêng tư"))
         self.assertEqual([k["name"] for k in e1["shares"]["classes"]], ["RT1"])
+        # nhiều ảnh trong một bài: tạo kèm 3 ảnh, sửa bài bỏ 1 ảnh + thêm 1 ảnh; ảnh bị bỏ không còn tải được; ảnh của bài riêng tư chỉ người được chia sẻ xem
+        im = lambda n: {"name": n, "data": b64.b64encode(b"\x89PNG" + n.encode()).decode()}
+        st, rm = lan.post("/api/posts", {"text": "Album https://youtu.be/dQw4w9WgXcQ", "visibility": "Riêng tư", "share_classes": [c1], "files": [im("a.png"), im("b.png"), im("c.png")]})
+        self.assertEqual(st, 200, rm)
+        pm = {x["id"]: x for x in lan.get("/api/posts?mode=mine")[1]["posts"]}[rm["id"]]
+        self.assertEqual([f["name"] for f in pm["files"]], ["a.png", "b.png", "c.png"])
+        fa, fb, fc = [f["id"] for f in pm["files"]]
+        self.assertEqual((s1.get(f"/api/files/{fb}", raw=True)[0], s3.get(f"/api/files/{fb}", raw=True)[0]), (200, 404))
+        self.assertEqual(lan.patch(f"/api/posts/{rm['id']}", {"text": "Album mới", "keep_files": [fc, fa, 999999], "files": [im("d.png")]})[0], 200)
+        pm = {x["id"]: x for x in lan.get("/api/posts?mode=mine")[1]["posts"]}[rm["id"]]
+        self.assertEqual([f["name"] for f in pm["files"]], ["c.png", "a.png", "d.png"])
+        self.assertEqual(lan.get(f"/api/files/{fb}", raw=True)[0], 404)
+        self.assertEqual(lan.patch(f"/api/posts/{rm['id']}", {"keep_files": "x"})[0], 400)
+        self.assertEqual(lan.post("/api/posts", {"text": "x", "files": [im(f"{i}.png") for i in range(11)]})[0], 400)
+        self.assertEqual(lan.delete(f"/api/posts/{rm['id']}")[0], 200)
+        self.assertEqual(lan.get(f"/api/files/{fa}", raw=True)[0], 404)
         seen = {x["id"]: x for x in s1.get("/api/posts?mode=latest")[1]["posts"]}
         self.assertEqual((seen[p1]["visibility"], seen[p1]["shares"], seen[p1]["can_edit"]), ("Riêng tư", None, False))
         self.assertIsNotNone({x["id"]: x for x in adm.get("/api/posts?mode=latest")[1]["posts"]}[p1]["shares"])
