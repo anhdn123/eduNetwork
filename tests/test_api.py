@@ -1832,6 +1832,50 @@ class ApiTest(unittest.TestCase):
                     os.environ[k] = v
             srv.shutdown()
 
+    def test_zz_fix_answer_from_practice(self):
+        """Giáo viên xem bài tự luyện của học sinh: thấy mã câu + file gốc/số trang, sửa đáp án → ngân hàng được sửa, bài tự luyện chấm lại; file gốc chỉ chủ xem."""
+        import base64 as b64
+        lan, binh = self.C(), self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        binh.post("/api/login", {"username": "binh", "password": self.__class__.binh_pw})
+        st, src = lan.post("/api/bank/source", {"file": {"name": "de-goc.pdf", "data": b64.b64encode(b"%PDF-1.4 thu").decode()}})
+        self.assertEqual(st, 200, src)
+        cid = lan.post("/api/classes", {"name": "SUATL", "grade": "9"})[1]["id"]
+        acc = lan.post("/api/students/bulk", {"class_id": cid, "rows": ["Tự Luyện"]})[1]["accounts"][0]
+        base = {"subject": "Toán", "grade": "9", "topic": "Sửa TL", "lv": 1, "src": "de-goc.pdf", "srcFile": src["id"], "page": 3}
+        lan.post("/api/bank/sync", {"upsert": [{**base, "id": "tl1", "t": "mcq", "q": "Hai lần mười", "opts": ["10", "20", "30", "40"], "ans": 0},
+                                              {**base, "id": "tl2", "t": "short", "q": "Bảy cộng không", "ans": "5", "lv": 2}]})
+        lan.post(f"/api/classes/{cid}/practice", {"open": [{"subject": "Toán", "grade": "9", "topic": "Sửa TL"}]})
+        stu = self.C()
+        stu.post("/api/login", {"username": acc["username"], "password": acc["password"]})
+        self.assertEqual(stu.get(f"/api/files/{src['id']}", raw=True)[0], 404)                   # học sinh không mở được file đề gốc
+        self.assertEqual(lan.get(f"/api/files/{src['id']}", raw=True)[0], 200)
+        st, r = stu.post("/api/practice/start", {"groups": [{"subject": "Toán", "grade": "9", "topic": "Sửa TL"}], "matrix": {"mcq": {"1": 1}, "short": {"2": 1}}})
+        self.assertEqual(st, 200, r)
+        ans = [1 if q["t"] == "mcq" else "7" for q in r["questions"]]                               # học sinh làm đúng theo đáp án thật
+        stu.post(f"/api/practice/{r['id']}/submit", {"answers": ans})
+        self.assertNotIn("srcFile", json.dumps(stu.get(f"/api/practice/{r['id']}")[1]["questions"]))   # học sinh không thấy thông tin file gốc
+        st, d = lan.get(f"/api/students/{acc['id']}/practice/{r['id']}")
+        self.assertEqual(st, 200, d)
+        self.assertEqual({(q["id"], q["srcFile"], q["page"]) for q in d["questions"]}, {("tl1", src["id"], 3), ("tl2", src["id"], 3)})
+        self.assertEqual(d["score"], 0)
+        qm = [i for i, q in enumerate(d["questions"]) if q["t"] == "mcq"][0]
+        qs_ = 1 - qm
+        url = f"/api/students/{acc['id']}/practice/{r['id']}/fix-answer"
+        self.assertEqual(stu.post(url, {"qi": qm, "answer": 1})[0], 403)
+        self.assertEqual(binh.post(url, {"qi": qm, "answer": 1})[0], 404)
+        self.assertEqual(lan.post(url, {"qi": 9, "answer": 1})[0], 400)
+        self.assertEqual(lan.post(url, {"qi": qm, "answer": 7})[0], 400)
+        st, f1 = lan.post(url, {"qi": qm, "answer": 1})
+        self.assertEqual(st, 200, f1)
+        self.assertEqual((f1["affected"]["bank"], f1["affected"]["practice"]), (1, 1))
+        self.assertEqual(f1["score"], 0.25)
+        st, f2 = lan.post(url, {"qi": qs_, "answer": " 7 "})
+        self.assertEqual(st, 200, f2)
+        self.assertEqual(f2["score"], 0.25 + 1)                                                      # trả lời ngắn được 1 điểm
+        bank = {q["id"]: q for q in lan.get("/api/bank")[1]["questions"]}
+        self.assertEqual((bank["tl1"]["ans"], bank["tl2"]["ans"]), (1, "7"))
+
     def test_zz_fix_answer_from_submission(self):
         """Giáo viên xem bài làm thấy đáp án sai → sửa ngay: ngân hàng + đề đã giao (kể cả mã đề đảo phương án) được sửa, mọi bài đã nộp chấm lại; điểm chấm tay tự luận được giữ; kiểm tra quyền và dữ liệu."""
         lan, binh = self.C(), self.C()

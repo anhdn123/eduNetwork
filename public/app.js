@@ -1338,10 +1338,10 @@ function trimBottom(c) {
 async function attachImages(ext, qs, onProg, kExt, kOff) {
   const SC = 2, jobs = [], parts = new Map();
   qs.forEach(q => {
-    if (q._rs && ext) jobs.push({q, f: 'img', x: ext, segs: regionSegs(q._rs, ext)});
+    if (q._rs && ext) { const sg = regionSegs(q._rs, ext); jobs.push({q, f: 'img', x: ext, segs: sg}); if (sg.length) q.page = sg[0].p; }
     if (q._ss) {
       const inK = kOff != null && q._ss[0][0] >= kOff, x = inK ? kExt : ext;   // file đáp án riêng là TXT → không có ảnh để cắt
-      if (x) jobs.push({q, f: 'solImg', x, segs: regionSegs(inK ? q._ss.map(([a, b]) => [a - kOff, b - kOff]) : q._ss, x)});
+      if (x) { const sg = regionSegs(inK ? q._ss.map(([a, b]) => [a - kOff, b - kOff]) : q._ss, x); jobs.push({q, f: 'solImg', x, segs: sg}); if (sg.length) { q.solPage = sg[0].p; if (inK) q.solInKey = 1; } }
     }
     delete q._rs; delete q._ss;
   });
@@ -1385,6 +1385,25 @@ async function attachImages(ext, qs, onProg, kExt, kOff) {
     if (j.f === 'img') { delete j.q.warn; n++; }
   }
   return n;
+}
+
+// Lưu file gốc lên máy chủ (tối đa 20 MB); lỗi thì bỏ qua — câu hỏi vẫn được import, chỉ không có link file gốc
+async function saveSource(f, log) {
+  if (!f || f.size > 20 * 1048576) { if (f && log) log(`   ℹ File ${f.name} lớn hơn 20 MB nên không lưu bản gốc để đối chiếu.`); return null; }
+  try {
+    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(f); });
+    return (await LB.api.post('/api/bank/source', {file: {name: f.name, data}})).id;
+  } catch (e) { if (log) log(`   ⚠ Không lưu được file gốc ${f.name} (${e.message}) — vẫn import câu hỏi bình thường.`, 'warn'); return null; }
+}
+// Link mở file import gốc đúng trang của câu (trình xem PDF của trình duyệt nhảy tới #page=N)
+function srcLink(q) {
+  if (!q) return '';
+  if (q.srcFile) {
+    const pg = n => n ? `#page=${n}` : '';
+    const sol = q.solPage ? ` · <a href="/api/files/${q.keyFile || q.srcFile}${pg(q.solPage)}" target="_blank" rel="noopener">lời giải trang ${q.solPage}${q.keyFile ? ' (file đáp án)' : ''}</a>` : '';
+    return `<span class="src-link">📄 <a href="/api/files/${q.srcFile}${pg(q.page)}" target="_blank" rel="noopener" title="${esc(q.src || 'File gốc')}">File gốc${q.page ? ' · trang ' + q.page : ''}</a>${sol}</span>`;
+  }
+  return q.src ? `<span class="src-link" title="Câu import trước khi hệ thống lưu file gốc">📄 Nguồn: ${esc(q.src)}</span>` : '';
 }
 
 /* ---- Import đề tự động: chọn khối → hệ thống tự cắt câu, đọc đáp án, phân dạng ----
@@ -1620,6 +1639,10 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
       const nSol = res.questions.filter(hasSol).length, nBad = res.questions.filter(q => !q.solImg && solGarbled(q)).length;
       if (nSol) log(`   📘 Đọc được lời giải chi tiết của ${nSol}/${res.questions.length} câu.`, 'ok');
       if (nBad) log(`   ⚠ ${nBad} câu có lời giải chứa công thức nhưng không cắt được ảnh — chữ đọc từ PDF bị vỡ nên sẽ không hiện cho học sinh.`, 'warn');
+      {   // lưu file đề gốc (và file đáp án riêng) lên máy chủ: giáo viên mở lại đúng trang của câu để đối chiếu đáp án đã import
+        const sid = await saveSource(f, log), kid = kf && kf !== f ? await saveSource(kf, log) : null;
+        res.questions.forEach(q => { if (sid) q.srcFile = sid; if (q.solInKey) { if (kid) q.keyFile = kid; else delete q.solPage; } delete q.solInKey; });
+      }
       const n = addToBank(res.questions), d = res.questions.length - n, kept = new Set((S.bank || []).map(x => x.id));
       if (SOL_MERGED) log(`   📘 Bổ sung lời giải cho ${SOL_MERGED} câu đã có sẵn trong ngân hàng.`, 'ok');
       dropImgs(res.questions.filter(q => !kept.has(q.id)));
@@ -3336,7 +3359,7 @@ function bindVarPicker(root, vs, roster, pick, ns, redraw, canChange) {
 
 /* Xem lại từng câu: đáp án đã chọn, đáp án đúng, lời giải. who = “Bạn chọn” (học sinh) hoặc “Học sinh chọn” (giáo viên). */
 // rep (tùy chọn, dùng cho học sinh): {map: {số câu: báo cáo đã gửi}} → mỗi câu chấm tự động có nút “🚩 Báo đáp án sai” hoặc trạng thái báo cáo
-function reviewHTML(qs, details, who, rep) {
+function reviewHTML(qs, details, who, rep, tools) {
   who = who || 'Bạn chọn';
   const has = v => v !== undefined;
   const nOk = details.filter(d => d && d.score === 1).length, nBad = details.filter(d => d && d.score === 0).length;
@@ -3371,7 +3394,9 @@ function reviewHTML(qs, details, who, rep) {
       rp = x ? `<div class="rv-report" style="margin-top:8px;font-size:12px;color:${ST[x.status][1]}"><b>${ST[x.status][0]}</b>${x.resolution && x.status !== 'pending' ? `<div style="color:#475467">Giáo viên: ${esc(x.resolution)}</div>` : ''}${x.status === 'rejected' ? ` <button class="btn btn-outline sm" data-rep="${i}" style="margin-left:6px">Báo lại</button>` : ''}</div>`
         : `<div class="rv-report" style="margin-top:8px"><button class="btn btn-outline sm" data-rep="${i}" title="Nếu bạn thấy đáp án của câu này bị sai, hãy báo để giáo viên kiểm tra">🚩 Báo đáp án sai</button></div>`;
     }
-    return `<div class="q-item rv-item ${sc == null ? '' : sc === 1 ? 'is-ok' : 'is-bad'}"><div class="qn">Câu ${i + 1}. ${pill}<div style="margin-top:4px">${qBody(q)}</div></div>${body}${sol}${rp}</div>`;
+    const canFix = tools && tools.fix && sc != null && (q.t === 'mcq' || q.t === 'tf' || q.t === 'short');
+    const tl = tools ? `<div class="rv-tools">${canFix ? `<button class="btn btn-outline sm" data-fix="${i}" title="Đáp án sai? Sửa luôn tại đây — hệ thống chấm lại các bài đã nộp">✎ Sửa đáp án</button>` : ''}${tools.src ? srcLink(q) : ''}</div>${canFix ? `<div data-fixbox="${i}" hidden></div>` : ''}` : '';
+    return `<div class="q-item rv-item ${sc == null ? '' : sc === 1 ? 'is-ok' : 'is-bad'}"><div class="qn">Câu ${i + 1}. ${pill}<div style="margin-top:4px">${qBody(q)}</div></div>${body}${sol}${rp}${tl}</div>`;
   }).join('');
 }
 
@@ -3539,7 +3564,7 @@ function openScan(vars, title) {
 }
 
 /* ---------- Xuất cho các trang khác (manage.js, student.js) ---------- */
-window.LBX = {printExam, printExams, openScan, downloadExam, examHTML, qBody, ansText, esc, isTfg, imgq, runExam, reviewHTML, solBody,
+window.LBX = {srcLink, printExam, printExams, openScan, downloadExam, examHTML, qBody, ansText, esc, isTfg, imgq, runExam, reviewHTML, solBody,
   varPickerHTML, bindVarPicker, balancedPick};
 
 /* ---------- Khởi động ---------- */

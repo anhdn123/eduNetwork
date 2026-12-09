@@ -1918,12 +1918,16 @@ def practice_sessions(con, student_id):
     return {"sessions": out, "avg": round(sum(vals) / len(vals), 2) if vals else None}
 
 
-def practice_review(p):
+SRC_META = ("id", "src", "srcFile", "page", "keyFile", "solPage")   # nguồn câu hỏi (file import gốc, số trang) — chỉ giáo viên xem
+
+
+def practice_review(p, teacher=False):
     if not p["submitted_at"]:
         raise ApiError(400, "Bài chưa nộp")
     qs = json.loads(p["questions"])
+    view = (lambda q: {**grading.sanitize_question(q), **{k: q[k] for k in SRC_META if k in q}}) if teacher else grading.sanitize_question
     return {"title": p["title"], "score": p["score"], "max": p["max_score"], "score10": score10(p["score"], p["max_score"]),
-            "details": json.loads(p["details"]), "questions": [grading.sanitize_question(q) for q in qs], "answers": json.loads(p["answers"] or "[]"),
+            "details": json.loads(p["details"]), "questions": [view(q) for q in qs], "answers": json.loads(p["answers"] or "[]"),
             "points": p["scheme"] == 1, "spent_sec": max(0, p["submitted_at"] - p["started_at"]), "duration_min": p["duration_min"]}
 
 
@@ -1950,7 +1954,52 @@ def r_student_practice_review(c):
     p = c.con.execute("SELECT * FROM practice WHERE id=? AND student_id=?", (int(c.p[1]), s["id"])).fetchone()
     if not p:
         raise ApiError(404, "Không tìm thấy bài luyện tập")
-    return {"student": s["name"], **practice_review(p)}
+    return {"student": s["name"], **practice_review(p, teacher=True)}
+
+
+def regrade_practice(con, p, qs):
+    """Chấm lại một bài tự luyện đã nộp với bộ câu hỏi `qs` (đáp án mới); trả về True nếu điểm đổi."""
+    answers = json.loads(p["answers"] or "[]")
+    sc, mx, details = grading.grade_points(qs, answers, reveal=True) if p["scheme"] == 1 else grading.grade(qs, answers, reveal=True)
+    con.execute("UPDATE practice SET questions=?, score=?, max_score=?, details=? WHERE id=?", (json.dumps(qs, ensure_ascii=False), sc, mx, json.dumps(details, ensure_ascii=False), p["id"]))
+    return abs(sc - (p["score"] or 0)) > 1e-9
+
+
+@route("POST", r"/api/students/(\d+)/practice/(\d+)/fix-answer", TEACHER_ROLES)
+def r_practice_fix_answer(c):
+    """Giáo viên xem bài tự luyện của học sinh thấy đáp án sai → sửa luôn (giống sửa ở bài được giao): cập nhật ngân hàng, đề đã giao, các bài tự luyện có câu đó và chấm lại."""
+    s = get_student(c.con, c.user, int(c.p[0]))
+    p = c.con.execute("SELECT * FROM practice WHERE id=? AND student_id=?", (int(c.p[1]), s["id"])).fetchone()
+    if not p or not p["submitted_at"]:
+        raise ApiError(404, "Không tìm thấy bài luyện tập đã nộp")
+    qs = json.loads(p["questions"])
+    qi = c.body.get("qi")
+    if isinstance(qi, bool) or not isinstance(qi, int) or not 0 <= qi < len(qs):
+        raise ApiError(400, "Số câu không hợp lệ")
+    q = qs[qi]
+    if q.get("t") not in ("mcq", "tf", "short"):
+        raise ApiError(400, "Câu tự luận không có đáp án để sửa")
+    snap = {k: q[k] for k in ("t", "q", "img", "opts", "sts", "ans") if k in q}
+    new = _clean_answer(snap, c.body.get("answer"), "Đáp án mới")
+    qid, owner = str(q.get("id") or ""), _owner_of(c.con, s["class_id"]) or c.user["id"]
+    fx = apply_answer_fix(c.con, owner, qid, snap, new) if qid else {"bank": 0, "exams": 0, "submissions": 0, "changed": 0, "practice": 0, "practice_changed": 0, "skipped": 0}
+    fresh = c.con.execute("SELECT * FROM practice WHERE id=?", (p["id"],)).fetchone()
+    cur = json.loads(fresh["questions"])
+    if not _same_key(cur[qi], new):   # câu không có mã ngân hàng / bài của lớp giáo viên khác: sửa riêng trong bài này
+        if not _set_key(cur[qi], snap, new):
+            raise ApiError(409, "Không áp dụng được đáp án này cho câu hỏi")
+        fx["practice"] += 1
+        fx["practice_changed"] += 1 if regrade_practice(c.con, fresh, cur) else 0
+        fresh = c.con.execute("SELECT * FROM practice WHERE id=?", (p["id"],)).fetchone()
+    audit(c.con, c.user["id"], "fix_answer_practice", f"tự luyện {p['id']} · câu {qi + 1} · {fx['practice']} bài tự luyện, {fx['submissions']} bài giao chấm lại")
+    return {"ok": True, "affected": fx, "score": fresh["score"], "max": fresh["max_score"], "score10": score10(fresh["score"], fresh["max_score"])}
+
+
+def _same_key(q, new) -> bool:
+    a = q.get("ans")
+    if isinstance(new, dict):
+        return a == new.get("idx")
+    return a == new
 
 
 def practice_stats(con, student_id):
@@ -2867,6 +2916,15 @@ def r_post_new(c):
         c.con.execute("INSERT INTO post_files(post_id, file_id, ord) VALUES(?,?,?)", (cur.lastrowid, fid, k))
     set_shares(c.con, cur.lastrowid, shares)
     return {"id": cur.lastrowid}
+
+
+@route("POST", "/api/bank/source", TEACHER_ROLES)
+def r_bank_source(c):
+    """Lưu file đề gốc khi import (câu hỏi giữ mã file + số trang để giáo viên mở lại đối chiếu đáp án). Chỉ chủ file / quản trị xem được."""
+    fid = save_file(c.con, c.user["id"], c.body.get("file"))
+    if not fid:
+        raise ApiError(400, "Thiếu file")
+    return {"id": fid}
 
 
 @route("GET", "/api/share-targets", TEACHER_ROLES)

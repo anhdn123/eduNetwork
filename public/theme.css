@@ -190,3 +190,8 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .post-album:not(.n1) .pa-cell img{width:100%;height:100%;object-fit:cover;display:block}
 .pa-more{position:absolute;inset:0;display:grid;place-items:center;background:rgba(15,23,42,.55);color:#fff;font-size:26px;font-weight:800}
 .pg-wrap img{max-width:100%;max-height:72vh;display:block;margin:0 auto;border-radius:10px}
+
+/* Xem lại bài: công cụ của giáo viên (sửa đáp án, link file import gốc) */
+.rv-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12px}
+.rv-tools:empty{display:none}
+.src-link{color:#64748b;font-size:12px}.src-link a{color:#2a2b86;font-weight:700}
