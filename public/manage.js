@@ -11,7 +11,7 @@ if (me.role === 'admin') $('#tab-teachers').hidden = false;
 $$('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; $$('#tabs button').forEach(x => x.classList.toggle('on', x === b)); draw(); });
 
 const draw = () => ({classes: drawClasses, attend: drawAttend, practice: drawPractice, bonus: drawBonus, points: drawPoints, reports: drawReports, help: drawHelp, assign: drawAssign, parents: drawParents, teachers: drawTeachers})[tab]();
-const hashTab = () => { if (['#practice', '#bonus', '#attend', '#points', '#reports', '#help'].includes(location.hash)) { tab = location.hash.slice(1); $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab)); return true; } };
+const hashTab = () => { if (['#practice', '#bonus', '#attend', '#points', '#reports', '#help'].includes(location.hash)) { tab = location.hash.slice(1); $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab)); const on = $('#tabs button.on'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'}); return true; } };
 hashTab();
 window.addEventListener('hashchange', () => { if (hashTab()) draw(); });
 const fail = e => toast(e.message || 'Có lỗi xảy ra');
@@ -324,7 +324,7 @@ async function attSched(pane) {
   const all = await Promise.all(cls.map(c => api.get(`/api/classes/${c.id}/schedule`)));
   const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
   pane.innerHTML = `<div class="lb-note" style="margin-bottom:12px">Tick các thứ lớp có buổi học, ghi giờ học (không bắt buộc) và học phí mỗi buổi. <b>Ngày áp dụng</b>: lịch mới tính từ ngày này; các ngày trước vẫn theo lịch cũ nên thống kê các tháng đã qua không bị thay đổi.</div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px">${cls.map((c, i) => { const s = all[i]; return `<div class="card" data-sc="${c.id}">
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:12px">${cls.map((c, i) => { const s = all[i]; return `<div class="card" data-sc="${c.id}">
       <h2 style="margin:0 0 4px;font-size:16px">Lớp ${esc(c.name)} <small style="color:#667085;font-weight:400">· ${c.students} HS</small></h2>
       <div style="font-size:12px;color:${s.has ? '#166534' : '#b45309'};margin-bottom:8px">${s.has ? `Đang áp dụng${s.from ? ' từ ' + dmy(s.from) : ''}: ${Object.keys(s.days).map(k => WD_S[k]).join(', ') || 'không có buổi'} · ${vnd(s.fee)}/buổi` : '⚠ Chưa có lịch học'}</div>
       ${WD.map((w, k) => `<label style="display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0"><input type="checkbox" data-wd="${k}" ${k in s.days ? 'checked' : ''}><span style="width:70px">${w}</span><input data-tm="${k}" maxlength="40" placeholder="giờ học, vd 18:00–19:30" value="${esc(s.days[k] || '')}" style="flex:1;padding:5px 8px;border:1px solid var(--line);border-radius:6px"></label>`).join('')}

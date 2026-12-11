@@ -1852,7 +1852,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(lan.get(f"/api/files/{src['id']}", raw=True)[0], 200)
         st, r = stu.post("/api/practice/start", {"groups": [{"subject": "Toán", "grade": "9", "topic": "Sửa TL"}], "matrix": {"mcq": {"1": 1}, "short": {"2": 1}}})
         self.assertEqual(st, 200, r)
-        ans = [1 if q["t"] == "mcq" else "7" for q in r["questions"]]                               # học sinh làm đúng theo đáp án thật
+        ans = [q["opts"].index("20") if q["t"] == "mcq" else "7" for q in r["questions"]]           # học sinh làm đúng theo đáp án thật (phương án đã bị đảo)
         stu.post(f"/api/practice/{r['id']}/submit", {"answers": ans})
         self.assertNotIn("srcFile", json.dumps(stu.get(f"/api/practice/{r['id']}")[1]["questions"]))   # học sinh không thấy thông tin file gốc
         st, d = lan.get(f"/api/students/{acc['id']}/practice/{r['id']}")
@@ -1866,7 +1866,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(binh.post(url, {"qi": qm, "answer": 1})[0], 404)
         self.assertEqual(lan.post(url, {"qi": 9, "answer": 1})[0], 400)
         self.assertEqual(lan.post(url, {"qi": qm, "answer": 7})[0], 400)
-        st, f1 = lan.post(url, {"qi": qm, "answer": 1})
+        st, f1 = lan.post(url, {"qi": qm, "answer": d["questions"][qm]["opts"].index("20")})
         self.assertEqual(st, 200, f1)
         self.assertEqual((f1["affected"]["bank"], f1["affected"]["practice"]), (1, 1))
         self.assertEqual(f1["score"], 0.25)
@@ -1874,7 +1874,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(st, 200, f2)
         self.assertEqual(f2["score"], 0.25 + 1)                                                      # trả lời ngắn được 1 điểm
         bank = {q["id"]: q for q in lan.get("/api/bank")[1]["questions"]}
-        self.assertEqual((bank["tl1"]["ans"], bank["tl2"]["ans"]), (1, "7"))
+        self.assertEqual((bank["tl1"]["ans"], bank["tl2"]["ans"]), (1, "7"))                        # chỉ số theo thứ tự gốc của ngân hàng ("20")
 
     def test_zz_fix_answer_from_submission(self):
         """Giáo viên xem bài làm thấy đáp án sai → sửa ngay: ngân hàng + đề đã giao (kể cả mã đề đảo phương án) được sửa, mọi bài đã nộp chấm lại; điểm chấm tay tự luận được giữ; kiểm tra quyền và dữ liệu."""

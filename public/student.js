@@ -311,7 +311,7 @@ async function loadHelp() {
 }
 
 $$('#stabs button').forEach(b => b.onclick = () => {
-  $$('#stabs button').forEach(x => x.classList.toggle('on', x === b));
+  $$('#stabs button').forEach(x => x.classList.toggle('on', x === b)); b.scrollIntoView({block: 'nearest', inline: 'nearest'});   // điện thoại: hàng tab vuốt ngang
   $('#v-assigned').hidden = b.dataset.t !== 'assigned'; $('#v-practice').hidden = b.dataset.t !== 'practice'; $('#v-points').hidden = b.dataset.t !== 'points'; $('#v-help').hidden = b.dataset.t !== 'help';
   if (b.dataset.t === 'practice') drawPractice();
   if (b.dataset.t === 'points') drawPoints();
