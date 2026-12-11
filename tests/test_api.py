@@ -2368,5 +2368,46 @@ class ApiTest(unittest.TestCase):
         finally:
             p2.terminate(); p2.wait(timeout=10)
 
+    def test_zz_web_fetch(self):
+        """Lấy đề từ trang web: bóc nội dung chính (bỏ menu, link liên quan), đổi MathML thành công thức một dòng; chặn link nội bộ (SSRF) và người không phải giáo viên."""
+        from server import webfetch
+        page = """<html><head><title>Đề thi Toán 9 | Trang mẫu</title></head><body>
+          <header><nav><a href="/">Trang chủ</a> <a href="/x">Lớp 9</a></nav></header>
+          <div class="menu-left"><p>Môn Toán</p><p>Môn Văn</p></div>
+          <div id="content"><h1>Đề thi Toán 9</h1>
+            <p><strong>Câu 1. </strong>Phương trình nào là bậc nhất hai ẩn?</p>
+            <p>A. x<sup>2</sup> + 2y = 3</p><p>B. <math><mi>x</mi><mo>+</mo><mfrac><mn>1</mn><mi>y</mi></mfrac><mo>=</mo><mn>5</mn></math></p>
+            <p>C. 3x – 4y + 7 = 0</p><p>D. xy + 2 = 0</p>
+            <p>Câu 2. Hệ <math><mfenced open="{" close=""><mtable><mtr><mtd><mi>x</mi><mo>+</mo><mi>y</mi><mo>=</mo><mn>3</mn></mtd></mtr><mtr><mtd><mi>x</mi><mo>-</mo><mi>y</mi><mo>=</mo><mn>1</mn></mtd></mtr></mtable></mfenced></math> có nghiệm <img src="h.png"> và √<msqrt></msqrt></p>
+            <p>A. (2; 1)</p><p>B. (1; 2)</p><p>C. (3; 0)</p><p>D. (0; 3)</p>
+            <p>Đáp án: 1. C 2. A</p>
+            <ul class="lien-quan"><li><a href="/a">Đề thi Văn 9</a></li><li><a href="/b">Đề thi Anh 9</a></li></ul>
+            <script>var x = "Câu 99. không lấy";</script>
+          </div>
+          <footer>Bản quyền</footer></body></html>"""
+        r = webfetch.extract(page, "https://vi.example.com/de")
+        t = r["text"]
+        self.assertEqual(r["title"], "Đề thi Toán 9 | Trang mẫu")
+        for want in ("Câu 1. Phương trình nào là bậc nhất hai ẩn?", "A. x² + 2y = 3", "B. x+1/y=5", "{x+y=3; x-y=1}", "[hình]", "Đáp án: 1. C 2. A"):
+            self.assertIn(want, t)
+        for junk in ("Trang chủ", "Môn Văn", "Đề thi Văn 9", "Câu 99", "Bản quyền"):
+            self.assertNotIn(junk, t)
+        self.assertEqual(r["missing_images"], 1)
+        self.assertLess(t.index("Câu 1."), t.index("Câu 2."))
+        # chặn link không an toàn ngay khi kiểm tra (không cần mạng)
+        for bad in ("ftp://example.com/a", "file:///etc/passwd", "http://127.0.0.1/", "http://localhost/", "http://10.1.2.3/",
+                    "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "http://user:pw@example.com/", "http://example.com:8080/", "javascript:alert(1)"):
+            with self.assertRaises(webfetch.FetchError, msg=bad):
+                webfetch._check_url(bad)
+        anon, lan = self.C(), self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        self.assertIn(anon.post("/api/web/fetch", {"url": "https://example.com/"})[0], (401, 403))
+        self.assertEqual(lan.post("/api/web/fetch", {"url": f"http://127.0.0.1:{self.port}/index.html"})[0], 400)   # chính máy chủ này → bị chặn
+        st, e = lan.post("/api/web/fetch", {"url": "http://localhost/"})
+        self.assertEqual(st, 400, e)
+        self.assertIn("nội bộ", e["error"])
+        self.assertEqual(lan.post("/api/web/fetch", {"url": "ftp://example.com/x"})[0], 400)
+        self.assertEqual(lan.post("/api/web/fetch", {})[0], 400)
+
 if __name__ == "__main__":
     unittest.main()

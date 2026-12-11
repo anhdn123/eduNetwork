@@ -27,7 +27,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from . import ai, backup, db, grading, security
+from . import ai, backup, db, grading, security, webfetch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUBLIC = os.path.join(ROOT, "public")
@@ -40,7 +40,7 @@ PROXY_HOPS = max(1, int(os.environ.get("LBAI_PROXY_HOPS") or 1))
 SETUP_CODE = os.environ.get("LBAI_SETUP_CODE") or ""
 MAX_JSON = 3 * 1024 * 1024
 MAX_UPLOAD = 25 * 1024 * 1024
-GZIP_TYPES = {"application/json", "application/javascript", "text/html", "text/css", "text/plain", "image/svg+xml", "text/javascript"}
+GZIP_TYPES = {"application/json", "application/manifest+json", "application/javascript", "text/html", "text/css", "text/plain", "image/svg+xml", "text/javascript"}
 STATIC_CACHE = {}   # đường dẫn → (mtime+kích thước, etag, nội dung, bản gzip)
 FILE_EXT = {  # whitelist file upload; MIME do server quyết định, không tin client
     "pdf": "application/pdf", "doc": "application/msword",
@@ -53,9 +53,10 @@ FILE_EXT = {  # whitelist file upload; MIME do server quyết định, không ti
 INLINE_MIME = ("image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "video/mp4")
 STATIC_EXT = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
               ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".json": "application/json",
-              ".gz": "application/gzip", ".wasm": "application/wasm"}   # .gz: dữ liệu ngôn ngữ OCR (vendor/tesseract/lang)
+              ".gz": "application/gzip", ".wasm": "application/wasm", ".webmanifest": "application/manifest+json"}   # .gz: dữ liệu ngôn ngữ OCR (vendor/tesseract/lang)
 TEACHER_ROLES = ("admin", "teacher")
 limiter = security.RateLimiter()
+web_limiter = security.RateLimiter(limit=40, window=600, lock=300)   # lấy đề từ web: tối đa 40 trang / 10 phút mỗi giáo viên
 
 
 class ApiError(Exception):
@@ -2925,6 +2926,25 @@ def r_bank_source(c):
     if not fid:
         raise ApiError(400, "Thiếu file")
     return {"id": fid}
+
+
+@route("POST", "/api/web/fetch", TEACHER_ROLES)
+def r_web_fetch(c):
+    """Lấy đề từ trang web: máy chủ tải đúng link giáo viên nhập (chống SSRF trong webfetch) và trả về văn bản phần nội dung chính
+    để trình duyệt chạy bộ import đề như với file .txt. Không lưu gì; không gửi thông tin người dùng tới trang web."""
+    key = f"web:{c.user['id']}"
+    wait = web_limiter.blocked(key)
+    if wait:
+        raise ApiError(429, f"Bạn lấy quá nhiều trang trong thời gian ngắn — thử lại sau {wait} giây")
+    web_limiter.fail(key)   # đếm mọi lần lấy (không chỉ lần lỗi)
+    try:
+        final, page = webfetch.fetch(c.body.get("url"))
+    except webfetch.FetchError as e:
+        raise ApiError(400, str(e))
+    res = webfetch.extract(page, final)
+    if len(res["text"]) < 40:
+        raise ApiError(400, "Trang không có nội dung chữ đọc được (có thể trang tải nội dung bằng JavaScript hoặc yêu cầu đăng nhập)")
+    return {**res, "url": final, "text": res["text"][:400_000]}
 
 
 @route("GET", "/api/share-targets", TEACHER_ROLES)

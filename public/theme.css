@@ -214,3 +214,12 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
   input,select,textarea{font-size:16px}
   select{max-width:100%}#wrap-exam-mode{flex-wrap:wrap;max-width:100%}#cfg-exam-mode{width:100%}
 }
+
+/* Logo Learning with NA */
+.logo{display:inline-flex;align-items:center;gap:9px}
+.logo .logo-t{white-space:nowrap;color:var(--brand)}.logo-t>span{color:var(--brand-2)}
+.logo-img{width:34px;height:34px;border-radius:9px;flex:none;display:block}
+.logo-lg{font-size:24px}.logo-lg .logo-img{width:48px;height:48px;border-radius:12px}
+.user-menu .install-app{color:var(--brand);font-weight:700}
+@media(max-width:760px){.logo{font-size:19px;gap:8px}.logo-img{width:30px;height:30px;border-radius:8px}}
+.install-app[hidden]{display:none!important}

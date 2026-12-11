@@ -312,3 +312,17 @@ Bảng tin: xem trước liên kết và sửa bài
 - Bài đăng có nhiều ảnh / tệp (tối đa 10, mỗi tệp 15 MB; ảnh lớn được thu nhỏ trên trình duyệt). Ảnh hiện thành album, bấm để xem lớn; link YouTube trong nội dung vẫn hiện video cùng ảnh. Khi sửa bài có thể bỏ từng ảnh hoặc thêm ảnh: PATCH /api/posts/<id> với keep_files (mã tệp giữ lại, theo thứ tự) và files (tệp mới). Dữ liệu cũ (posts.file_id) tự chuyển sang bảng post_files khi khởi động.
 - Xem lại bài tự luyện của học sinh (Lớp & học sinh → cột Tự luyện): giáo viên bấm "✎ Sửa đáp án" ở từng câu như ở bài được giao — đáp án được sửa ở ngân hàng, đề đã giao, các bài tự luyện có câu đó và bài đã nộp được chấm lại (POST /api/students/<id>/practice/<pid>/fix-answer). Học sinh vẫn có nút "🚩 Báo đáp án sai" khi xem lại bài tự luyện.
 - Import lưu kèm file đề gốc (tối đa 20 MB, chỉ giáo viên chủ file / quản trị mở được) và số trang của từng câu, trang lời giải: ở màn xem bài làm / bài tự luyện có link "📄 File gốc · trang N · lời giải trang M" để đối chiếu đáp án đã import. Câu import trước bản này chỉ hiện tên file nguồn.
+
+Điện thoại và app (PWA) — tên hiển thị "Learning with NA"
+- Giao diện điện thoại (màn hình ≤ 760px): menu điều hướng cố định dưới đáy, khối 2 cột xếp 1 cột, bảng rộng vuốt ngang trong bảng, hàng tab vuốt ngang. Không trang nào tràn ngang.
+- Cài như app: Android/Chrome bấm avatar → "📲 Cài app lên điện thoại" (hoặc nút ở trang đăng nhập, hoặc menu trình duyệt → Cài đặt ứng dụng). iPhone/iPad: Safari → Chia sẻ → Thêm vào MH chính (nút trong app hiện hướng dẫn này). Cần HTTPS (Fly/Render đã có); chế độ mạng LAN qua http:// vẫn dùng web bình thường nhưng không cài được.
+- Tệp: public/manifest.webmanifest (tên, màu, icon), public/sw.js (service worker), public/icons/ (logo, favicon, icon 192/512, bản maskable, apple-touch-icon).
+- Service worker chỉ lưu đệm tệp giao diện tĩnh (lấy mạng trước, mất mạng mới dùng bản lưu; vendor pdf.js/tesseract lưu lâu). Không bao giờ lưu /api/ (điểm, bài làm, đề, tệp tải lên). Khi đổi chiến lược lưu đệm, tăng VERSION trong sw.js để xóa bộ đệm cũ.
+- Đổi logo: thay các ảnh trong public/icons/ (giữ tên tệp và kích thước).
+
+Lấy đề từ trang web (AI Copilot → “🌐 Lấy đề từ trang web”, hoặc trong hộp “Import đề mới”)
+- Dán link trang đề (VietJack, VnDoc, Tuyensinh247…; mỗi link một dòng, tối đa 20) → “⤓ Lấy nội dung từ link”. Máy chủ tải trang (POST /api/web/fetch, chỉ giáo viên/quản trị), bỏ menu, quảng cáo, danh sách link liên quan, đổi công thức MathML thành dạng một dòng (phân số a/b, x², √(…), hệ {…; …}) rồi đưa trang vào danh sách như một file .txt tên “web · <tiêu đề trang>.txt”. Bấm “Bắt đầu import” → chạy đúng bộ import đề (phân dạng, đọc đáp án / lời giải, chuyên đề, lưu theo đề).
+- Hình vẽ / công thức dạng ẢNH không đọc thành chữ được: chỗ đó ghi “[hình]” và hộp lấy nội dung báo số ảnh để giáo viên xem lại câu đó (hoặc dùng công cụ cắt câu từ file).
+- Không lấy được: trang cần đăng nhập, trang tải nội dung bằng JavaScript, link tới file PDF/Word (tải file về rồi import), trang chặn máy chủ tải tự động.
+- An toàn: chỉ http/https cổng 80/443; chặn địa chỉ nội bộ (localhost, 10.x, 172.16–31.x, 192.168.x, 169.254.x, mạng riêng của Fly…) và kiểm lại sau mỗi lần chuyển hướng (server/webfetch.py); tối đa 3 MB/trang, 40 trang/10 phút mỗi giáo viên. Không gửi cookie hay thông tin người dùng tới trang nguồn; không dùng dịch vụ trung gian bên thứ ba.
+- Nội dung đề thuộc bản quyền của trang nguồn: chỉ lấy đề được phép dùng cho lớp học của mình.

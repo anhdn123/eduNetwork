@@ -89,11 +89,12 @@ function renderHeader(me) {
     act.innerHTML = `<div class="bell-wrap"><button class="icon-btn bell" id="bell" aria-label="Thông báo" title="Thông báo">🔔<i class="bell-n" hidden></i></button><div class="bell-menu" id="bellm" hidden></div></div>
       <div class="user-chip"><button class="avatar" id="uchip" aria-label="Tài khoản">${esc(initials(me.name))}</button>
       <div class="user-menu" id="umenu" hidden><div class="um-name">${esc(me.name)}</div><div class="um-role">${ROLE_VN[me.role]}${me.class_name ? ' · Lớp ' + esc(me.class_name) : ''} · @${esc(me.username)}</div>
-      <button id="um-pw">Đổi mật khẩu</button><button id="um-out">Đăng xuất</button></div></div>`;
+      <button id="um-app" class="install-app" hidden>📲 Cài app lên điện thoại</button><button id="um-pw">Đổi mật khẩu</button><button id="um-out">Đăng xuất</button></div></div>`;
     $('#uchip').onclick = e => { e.stopPropagation(); $('#umenu').hidden = !$('#umenu').hidden; };
     document.addEventListener('click', () => { const m = $('#umenu'); if (m) m.hidden = true; });
     $('#um-pw').onclick = () => changePasswordModal(false);
     $('#um-out').onclick = logout;
+    if (LB.syncInstall) LB.syncInstall();
     $('#bell').onclick = e => { e.stopPropagation(); $('#bellm').hidden = !$('#bellm').hidden; };
     document.addEventListener('click', e => { const m = $('#bellm'); if (m && !m.contains(e.target)) m.hidden = true; });
     loadBell(me);
@@ -139,6 +140,27 @@ LB.ready = (async () => {
   }
   return me;
 })();
+})();
+
+/* PWA: đăng ký service worker (chỉ lưu đệm giao diện, không lưu /api/) và nút “Cài app lên điện thoại”.
+   Android/Chrome: dùng hộp cài đặt của trình duyệt. iPhone/iPad (Safari không có hộp cài): hiện hướng dẫn Chia sẻ → Thêm vào MH chính. */
+(function () {
+  if ('serviceWorker' in navigator && window.isSecureContext) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => { /* bỏ qua */ }));
+  const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let prompt = null;
+  const sync = () => document.querySelectorAll('.install-app').forEach(b => { b.hidden = standalone() || !(prompt || ios); b.onclick = install; });
+  async function install() {
+    if (prompt) { prompt.prompt(); const r = await prompt.userChoice.catch(() => null); prompt = null; sync(); if (r && r.outcome === 'accepted') LB.toast('Đã cài Learning with NA lên màn hình chính'); return; }
+    LB.modal(`<h2>Cài app lên iPhone / iPad</h2><ol style="font-size:15px;line-height:1.9;padding-left:20px;margin:0 0 14px">
+      <li>Mở trang này bằng <b>Safari</b></li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) ở thanh dưới</li>
+      <li>Chọn <b>Thêm vào MH chính</b> rồi bấm <b>Thêm</b></li></ol>
+      <p style="font-size:13px;color:#667085;margin:0">Biểu tượng <b>Learning NA</b> sẽ xuất hiện trên màn hình chính, mở ra toàn màn hình như app.</p>`);
+  }
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; sync(); });
+  window.addEventListener('appinstalled', () => { prompt = null; sync(); });
+  LB.syncInstall = sync;
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync); else sync();
 })();
 
 /* Phóng to ảnh câu hỏi trên màn hình (học sinh đọc cho rõ): bề rộng gốc x QZOOM, không vượt khung chứa. Không ảnh hưởng bản in. */

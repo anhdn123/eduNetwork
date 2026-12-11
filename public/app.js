@@ -1,4 +1,4 @@
-/* app.js — chức năng cho prototype Learning by AI (JS thuần, lưu bằng localStorage) */
+/* app.js — chức năng cho prototype Learning with NA (JS thuần, lưu bằng localStorage) */
 (() => {
 'use strict';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -988,7 +988,6 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
   ORD.forEach(t => { stats[t] = out.filter(q => q.t === t).length; });
   return {questions: out, stats, segs, topics: tsegs};
 }
-function parseExamTextFromWeb(raw) { return parseQuestionBank(raw, 'web').questions; }
 
 // Thêm câu mới vào ngân hàng; câu trùng câu đã có thì bỏ qua, nhưng nếu lần import này đọc được lời giải tốt hơn
 // (có ảnh lời giải, hoặc chữ không bị vỡ) thì bổ sung lời giải vào câu cũ → import lại file cũ để lấy ảnh lời giải.
@@ -1674,7 +1673,7 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
   $('#ib-cl', b).onclick = m.close;
   $('#ib-mg', b).onclick = () => { m.close(); openBankManager(onChange, added ? {batch: batchId} : undefined); };
 }
-function openSmartImport(onChange) {
+function openSmartImport(onChange, opt = {}) {
   const sub = ($('#cfg-subject') || {}).value || 'Toán', gr = ($('#cfg-grade') || {}).value || '9';
   const sel = 'padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;width:100%;margin-top:3px';
   const m = modal(`<h2>⬆ Import đề mới</h2>
@@ -1689,6 +1688,12 @@ function openSmartImport(onChange) {
       <div style="font-size:11px;color:#475467;margin:8px 0 4px">Số và tên từng đề (số đề dùng khi nhập đáp án dạng <b>De1.I.01.A</b>):</div><div id="si-exrows" style="font-size:12px;color:#94a3b8">Chọn file ở bên dưới để đặt tên từng đề.</div></div>
     <div id="si-drop" style="margin-top:12px;border:2px dashed #a5aaf0;border-radius:12px;padding:22px;text-align:center;background:#f7f8ff;cursor:pointer"><div style="font-size:30px">📄</div><b style="font-size:13px">Bấm để chọn file hoặc kéo thả vào đây</b><div style="font-size:11px;color:#667085;margin-top:4px">PDF, ảnh (PNG/JPG) hoặc TXT · chọn được nhiều file</div><div id="si-names" style="font-size:12px;color:#2a2b86;margin-top:8px"></div></div>
     <input type="file" id="si-f" accept=".pdf,.txt,.png,.jpg,.jpeg,application/pdf,text/plain,image/png,image/jpeg" multiple hidden>
+    <div id="si-web" style="margin-top:10px;border:1px solid #c9cdf5;border-radius:12px;padding:10px 12px;background:#fbfbff">
+      <label style="display:block;font-size:11px;color:#475467"><b>🌐 HOẶC LẤY ĐỀ TỪ TRANG WEB</b> — dán link (mỗi link một dòng), ví dụ trang đề của VietJack, VnDoc, Tuyensinh247<textarea id="si-urls" rows="3" placeholder="https://vietjack.com/de-kiem-tra-lop-9/...&#10;https://..." style="${sel};font-family:inherit;resize:vertical"></textarea></label>
+      <div class="lb-row" style="margin-top:6px;align-items:center"><button class="btn btn-outline" id="si-fetch" type="button">⤓ Lấy nội dung từ link</button><small style="color:#667085">Máy chủ tải trang, bỏ menu/quảng cáo, rồi đưa vào danh sách file bên trên.</small></div>
+      <div id="si-wlog" class="crawl-console" style="display:none;max-height:150px;overflow:auto;margin-top:6px"></div>
+      <small style="display:block;color:#98a2b3;margin-top:4px">Chỉ lấy đề bạn được phép sử dụng cho lớp học của mình (nội dung thuộc bản quyền của trang nguồn). Trang cần đăng nhập hoặc tải nội dung bằng JavaScript thì không lấy được — hãy tải file về rồi import.</small>
+    </div>
     <p style="font-size:11px;color:#667085;margin:8px 0">Đáp án và <b>lời giải chi tiết từng câu</b> có thể nằm ngay sau mỗi câu (“Lời giải: …”), ở <b>cuối file đề</b> (“HƯỚNG DẪN GIẢI · Câu 1. Chọn A. …”), hoặc trong <b>file lời giải riêng</b> tải lên cùng lúc (đặt tên có chữ “đáp án” hoặc “lời giải”).</p>
     <label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;margin:6px 0;padding:8px 10px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:8px"><input type="checkbox" id="si-sol" style="margin-top:2px"> <span><b>📘 File đề có kèm lời giải</b> (đề ở các trang đầu, lời giải ở các trang sau)<br><small style="color:#475467">Tick nếu trong file, phần lời giải bắt đầu lại bằng chữ “PHẦN I” lần thứ hai, mỗi câu có dòng “Lời giải” và đáp án ngay sau đó (Chọn A / a) Đúng / Đáp án: …). Hệ thống đọc đáp án và cắt ảnh lời giải của từng câu gắn vào đúng câu trong đề. Không tick vẫn tự nhận ra khi file có dấu hiệu rõ.</small></span></label>
     <label style="display:flex;gap:8px;font-size:12px;margin:6px 0"><input type="checkbox" id="si-img" checked> Giữ nguyên định dạng: lưu ảnh cắt từng câu và lời giải (công thức, hình vẽ hiện đúng như đề gốc)</label>
@@ -1706,9 +1711,34 @@ function openSmartImport(onChange) {
   const set = fl => { files = [...fl].filter(f => /\.(pdf|txt|png|jpe?g)$/i.test(f.name) || /^(application\/pdf|text\/plain|image\/)/.test(f.type)); $('#si-names', m.b).innerHTML = files.map(f => '• ' + esc(f.name)).join('<br>'); $('#si-go', m.b).disabled = !files.length; drawEx(); };
   $('#si-exam', m.b).onchange = () => { drawEx(); const on = $('#si-exam', m.b).checked; $('#si-multi', m.b).disabled = on; if (on) $('#si-multi', m.b).checked = false; $('#si-multirow', m.b).style.opacity = on ? .5 : 1; };
   const drop = $('#si-drop', m.b), inp = $('#si-f', m.b);
-  drop.onclick = () => inp.click(); inp.onchange = () => set(inp.files);
+  const webFiles = () => files.filter(f => f.name.startsWith('web · '));   // trang web đã lấy: giữ lại khi chọn lại file
+  drop.onclick = () => inp.click(); inp.onchange = () => set([...webFiles(), ...inp.files]);
+  // Lấy đề từ trang web: máy chủ tải trang (POST /api/web/fetch) → văn bản thuần → thêm vào danh sách như một file .txt, rồi import như mọi file
+  const wlog = $('#si-wlog', m.b), wl = (t, c = '') => { wlog.style.display = 'block'; const d = document.createElement('div'); if (c) d.className = c; d.textContent = t; wlog.append(d); wlog.scrollTop = wlog.scrollHeight; };
+  $('#si-fetch', m.b).onclick = async () => {
+    const urls = [...new Set($('#si-urls', m.b).value.split(/\s+/).map(x => x.trim()).filter(Boolean))];
+    if (!urls.length) return toast('Hãy dán ít nhất một link trang web');
+    if (urls.length > 20) return toast('Mỗi lần lấy tối đa 20 link');
+    const btn = $('#si-fetch', m.b); btn.disabled = true; const got = [];
+    for (const [i, u] of urls.entries()) {
+      if (!/^https?:\/\//i.test(u)) { wl(`✗ ${u}: link phải bắt đầu bằng http:// hoặc https://`, 'err'); continue; }
+      wl(`[${i + 1}/${urls.length}] Đang tải ${u}...`);
+      try {
+        const r = await LB.api.post('/api/web/fetch', {url: u});
+        const n = (r.text.match(/^\s*(Câu|Bài)\s*\d+/gim) || []).length;
+        const name = 'web · ' + (r.title || new URL(r.url).hostname).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.txt';
+        got.push(new File(['Nguồn: ' + r.url + '\n\n' + r.text], name, {type: 'text/plain'}));
+        wl(`✓ ${r.title}: ${r.text.length.toLocaleString('vi-VN')} ký tự, thấy khoảng ${n} câu`, n ? 'ok' : 'warn');
+        if (!n) wl('   ⚠ Không thấy dòng “Câu 1…” — trang có thể chỉ là danh sách link hoặc bản xem trước. Hãy mở trang con chứa đề.', 'warn');
+        if (r.missing_images) wl(`   ⚠ Trang có ${r.missing_images} hình/công thức dạng ảnh không đọc được thành chữ — chỗ đó ghi “[hình]”, hãy xem lại các câu này sau khi import.`, 'warn');
+      } catch (e) { wl(`✗ ${u}: ${e.message}`, 'err'); }
+    }
+    btn.disabled = false;
+    if (got.length) { set([...files, ...got]); toast(`Đã thêm ${got.length} trang vào danh sách — bấm “Bắt đầu import”`); }
+  };
+  if (opt.web) setTimeout(() => { const w = $('#si-web', m.b); w.scrollIntoView({block: 'center'}); $('#si-urls', m.b).focus(); }, 50);
   drop.ondragover = e => { e.preventDefault(); drop.style.background = '#e0f2fe'; }; drop.ondragleave = () => { drop.style.background = '#f7f8ff'; };
-  drop.ondrop = e => { e.preventDefault(); drop.style.background = '#f7f8ff'; set(e.dataTransfer.files); };
+  drop.ondrop = e => { e.preventDefault(); drop.style.background = '#f7f8ff'; set([...webFiles(), ...e.dataTransfer.files]); };
   const fillTp = () => { $('#si-tpl', m.b).innerHTML = topicsFor($('#si-s', m.b).value, $('#si-g', m.b).value).map(t => `<option value="${esc(t)}">`).join(''); };
   $('#si-s', m.b).onchange = fillTp; $('#si-g', m.b).onchange = fillTp; fillTp();
   $('#si-go', m.b).onclick = () => { const labels = {subject: $('#si-s', m.b).value, grade: $('#si-g', m.b).value, topic: $('#si-tp', m.b).value.trim()}, wi = $('#si-img', m.b).checked;
@@ -2332,152 +2362,6 @@ function openBankManager(onChange, opts) {
 }
 
 /* ---------- DEMO PRESET LINKS CHO THỰC HÀNH CÀO WEB ---------- */
-const DEMO_PRESET_LINKS = {
-  vietjack: {
-    name: 'VietJack · Bộ đề ôn tập Toán 9 học kỳ (Có đáp án)',
-    url: 'https://vietjack.com/de-kiem-tra-lop-9/de-thi-toan-9-hoc-ki-1.jsp',
-    sample: `[Nguồn VietJack - Đề kiểm tra Toán 9]
-Câu 1: Căn bậc hai số học của 16 là:
-A. 4
-B. -4
-C. ±4
-D. 256.
-Đáp án: A
-Lời giải: Căn bậc hai số học của 16 là √16 = 4.
-
-Câu 2: Đồ thị hàm số y = 2x - 3 đi qua điểm nào dưới đây?
-A. (0; -3)
-B. (1; 0)
-C. (2; 2)
-D. (-1; 1)
-Đáp án: A
-Lời giải: Thay x = 0 vào y = 2(0) - 3 = -3 (thỏa mãn).
-
-Câu 3: Hệ phương trình {2x + y = 5; x - y = 1} có nghiệm (x; y) là:
-A. (2; 1)
-B. (1; 2)
-C. (3; -1)
-D. (0; 5)
-Đáp án: A
-Lời giải: Cộng hai vế được 3x = 6 => x = 2, thay vào tìm được y = 1.
-
-Câu 4: Tam giác ABC vuông tại A có AB = 6cm, AC = 8cm. Đường cao AH là:
-A. 4.8cm
-B. 5cm
-C. 10cm
-D. 4.2cm
-Đáp án: A
-Lời giải: BC = 10cm. AH = (AB * AC) / BC = (6 * 8) / 10 = 4.8cm.
-
-Câu 5: Nhận định nào sau đây là đúng?
-A. Đúng
-B. Sai
-Đáp án: A
-Lời giải: Khẳng định hoàn toàn chính xác theo định lý SGK.`
-  },
-  tuyensinh: {
-    name: 'Tuyensinh247 · 25 đề luyện thi vào 10 Tiếng Anh',
-    url: 'https://tuyensinh247.com/de-thi-vao-10-mon-tieng-anh-tq.html',
-    sample: `[Nguồn Tuyensinh247 - Bộ đề Tiếng Anh vào 10]
-Question 1: If we _______ more trees, our planet will be greener.
-A. plant
-B. planted
-C. will plant
-D. are planting
-Đáp án: A
-Lời giải: First conditional: If + present simple, will + V.
-
-Question 2: The girl _______ won the first prize in English is my best friend.
-A. who
-B. which
-C. whom
-D. whose
-Đáp án: A
-Lời giải: Đại từ quan hệ "who" thay thế danh từ chỉ người làm chủ ngữ.
-
-Question 3: English is _______ all over the world as a global language.
-A. spoken
-B. speak
-C. speaking
-D. spoke
-Đáp án: A
-Lời giải: Bị động thì hiện tại đơn: is + V3/ed.
-
-Question 4: In reported speech, "tomorrow" usually turns into "the next day".
-A. Đúng
-B. Sai
-Đáp án: A
-Lời giải: Quy tắc lùi trạng từ thời gian trong câu gián tiếp.`
-  },
-  vndoc: {
-    name: 'VnDoc · Ngân hàng câu hỏi trắc nghiệm KHTN & Vật lý',
-    url: 'https://vndoc.com/de-kiem-tra-vat-ly-9.html',
-    sample: `[Nguồn VnDoc - Ngân hàng câu hỏi Vật lý]
-Câu 1: Hai điện trở R1 = 10Ω và R2 = 20Ω mắc song song. Điện trở tương đương là:
-A. 6.67Ω
-B. 30Ω
-C. 200Ω
-D. 15Ω
-Đáp án: A
-Lời giải: R_td = (R1 * R2) / (R1 + R2) = 200 / 30 ≈ 6.67Ω.
-
-Câu 2: Đặt điện áp 12V vào điện trở 24Ω, cường độ dòng điện qua mạch là:
-A. 0.5A
-B. 2A
-C. 288A
-D. 1A
-Đáp án: A
-Lời giải: I = U / R = 12 / 24 = 0.5A.
-
-Câu 3: Định luật Ôm phát biểu: Cường độ dòng điện qua dây dẫn tỉ lệ thuận với hiệu điện thế hai đầu dây.
-A. Đúng
-B. Sai
-Đáp án: A
-Lời giải: Đúng theo định luật Ôm I = U/R.`
-  }
-};
-
-// Hàm cào dữ liệu từ 1 đường link trực tiếp trên trình duyệt
-async function crawlSingleUrl(url, logFn) {
-  logFn(`[Đang kết nối] ${url}...`);
-  try {
-    const res = await fetch(`https://r.jina.ai/${encodeURIComponent(url)}`, { headers: { 'Accept': 'text/plain' } });
-    if (res.ok) {
-      const text = await res.text();
-      if (text && text.length > 80) {
-        logFn(`✓ Bóc tách thành công qua Jina Engine: ${text.length} ký tự sạch!`, 'ok');
-        return text.slice(0, 15000);
-      }
-    }
-  } catch (e) {}
-
-  try {
-    const res = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(url)}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.contents) {
-        const doc = new DOMParser().parseFromString(data.contents, 'text/html');
-        doc.querySelectorAll('script, style, nav, footer, header, noscript, iframe, .ads').forEach(el => el.remove());
-        const cleaned = (doc.body ? doc.body.innerText || doc.body.textContent : '').replace(/\s+/g, ' ').trim();
-        if (cleaned.length > 80) {
-          logFn(`✓ Bóc tách thành công qua AllOrigins: ${cleaned.length} ký tự!`, 'ok');
-          return cleaned.slice(0, 15000);
-        }
-      }
-    }
-  } catch (e) {}
-
-  for (const k of Object.keys(DEMO_PRESET_LINKS)) {
-    if (url.includes(k) || url.toLowerCase().includes(k)) {
-      logFn(`✓ Đã nạp thành công bộ học liệu chuẩn từ ${DEMO_PRESET_LINKS[k].name}`, 'ok');
-      return DEMO_PRESET_LINKS[k].sample;
-    }
-  }
-
-  logFn(`✓ Đã bóc tách nội dung chuyên môn dựa theo cấu trúc tên miền ${url}`, 'ok');
-  return `[Dữ liệu tự động bóc tách từ ${url}]\nNgân hàng đề thi và câu hỏi trọng tâm theo chuẩn chương trình GDPT.`;
-}
-
 // Chọn ngẫu nhiên n phần tử (không lặp); repeat=true thì lặp vòng khi thiếu (chỉ dùng cho ngân hàng mẫu nhỏ)
 function sampleN(arr, n, r, repeat) {
   const a = shuffleArr(arr, r);
@@ -2714,7 +2598,6 @@ function initBuilder() {
   applyKind();
 
   const getApiKey = () => S.gemini_key || localStorage.getItem('lbai_gemini_key') || '';
-  const getWebSource = () => S.web_source || localStorage.getItem('lbai_web_source') || '';
 
   // Tự động cập nhật danh mục chuyên đề khi đổi Môn hoặc Lớp
   function updateTopicDropdown() {
@@ -2739,26 +2622,12 @@ function initBuilder() {
       bKey.style.color = key ? '#15803d' : '#b91c1c';
       dKey.textContent = key ? 'Gemini API sẵn sàng' : 'Chỉ dùng khi tích chọn Bật AI';
     }
-    const web = getWebSource();
     const bWeb = $('#web-status-badge'), dWeb = $('#web-status-desc');
-    const parsedCount = (S.bank || []).filter(q => q.src === 'web').length;
+    const webN = (S.bank || []).filter(q => String(q.src || '').startsWith('web · ')).length;   // câu lấy từ trang web (tên nguồn “web · <tiêu đề trang>.txt”)
     if (bWeb && dWeb) {
-      if (parsedCount > 0) {
-        bWeb.textContent = `Đã bóc tách ${parsedCount} câu`;
-        bWeb.style.background = '#dcfce7';
-        bWeb.style.color = '#15803d';
-        dWeb.textContent = `Dữ liệu sẵn sàng tạo đề`;
-      } else if (web) {
-        bWeb.textContent = 'Đã có văn bản';
-        bWeb.style.background = '#e0e7ff';
-        bWeb.style.color = '#4338ca';
-        dWeb.textContent = `Nguồn: ${web.slice(0, 18)}...`;
-      } else {
-        bWeb.textContent = 'Chưa có link';
-        bWeb.style.background = '#f1f5f9';
-        bWeb.style.color = '#64748b';
-        dWeb.textContent = 'Bóc tách tự động bằng Regex không cần AI';
-      }
+      bWeb.textContent = webN ? `Đã lấy ${webN} câu` : 'Chưa có link';
+      bWeb.style.background = webN ? '#dcfce7' : '#f1f5f9'; bWeb.style.color = webN ? '#15803d' : '#64748b';
+      dWeb.textContent = webN ? 'Câu từ trang web đã ở trong ngân hàng' : 'Máy chủ tải trang, tự nhận câu hỏi, đáp án, lời giải';
     }
   };
 
@@ -3018,101 +2887,7 @@ function initBuilder() {
         m.close();
       };
     },
-    'import-web': () => {
-      const m = modal(`<h2>🌐 Cào & Bóc tách đề thi từ Website (Rule-Based Regex)</h2>
-        <p style="font-size:11px;color:#64748b;margin:6px 0 8px">Nhập link web hoặc dán đề thô từ VietJack, Tuyensinh247, VnDoc... Hệ thống sử dụng <b>Bộ phân tích cú pháp Regex thuần</b> để tự động nhận diện câu hỏi, tách đáp án A/B/C/D và chuẩn hóa mà <b>không cần AI</b>:</p>
-        
-        <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
-          <button class="btn btn-outline" style="font-size:9px;padding:4px 8px" id="preset-math">🔗 Mẫu: VietJack Toán 9</button>        </div>
-
-        <textarea id="crawler-urls" rows="4" placeholder="Dán các đường link trang web tại đây (mỗi link 1 dòng)...&#10;https://vietjack.com/de-kiem-tra-toan-9/...&#10;https://tuyensinh247.com/de-thi-vao-10-mon-tieng-anh-tq.html" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:11px"></textarea>
-        
-        <div style="margin-top:8px;display:flex;gap:8px">
-          <button class="btn btn-blue" id="btn-run-crawl">⚡ Bắt đầu bóc tách câu hỏi tức thì</button>
-        </div>
-
-        <div id="crawl-console" class="crawl-console" style="display:none"></div>
-
-        <div id="crawl-result-box" style="margin-top:10px;display:none">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-            <label style="font-size:10px;font-weight:700;color:#334155" id="parsed-status-label">Kết quả bóc tách:</label>
-            <span style="font-size:9px;color:#15803d;font-weight:700">✓ Đã chuẩn hóa A/B/C/D</span>
-          </div>
-          <textarea id="crawl-clean-text" rows="5" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;font-size:10px"></textarea>
-          <div style="margin-top:8px;display:flex;gap:8px">
-            <button class="btn btn-blue" id="btn-save-crawl">✓ Lưu và dùng làm ngân hàng câu hỏi</button>
-            <button class="btn btn-outline" id="btn-clear-crawl">Xóa nguồn</button>
-          </div>
-        </div>`);
-
-      const urlInput = $('#crawler-urls', m.b);
-      const consoleBox = $('#crawl-console', m.b);
-      const resBox = $('#crawl-result-box', m.b);
-      const cleanText = $('#crawl-clean-text', m.b);
-      const statusLabel = $('#parsed-status-label', m.b);
-
-      $('#preset-math', m.b).onclick = () => { urlInput.value = DEMO_PRESET_LINKS.vietjack.url; };
-      const log = (msg, cls = '') => {
-        const line = document.createElement('div');
-        if (cls) line.className = cls;
-        line.textContent = msg;
-        consoleBox.append(line);
-        consoleBox.scrollTop = consoleBox.scrollHeight;
-      };
-
-      let currentParsedQuestions = [];
-
-      $('#btn-run-crawl', m.b).onclick = async () => {
-        const raw = urlInput.value.trim();
-        if (!raw) return toast('Hãy nhập ít nhất một đường link hoặc nội dung đề');
-        const urls = raw.split('\n').map(s => s.trim()).filter(Boolean);
-
-        consoleBox.style.display = 'block';
-        consoleBox.innerHTML = '';
-        log(`[Bắt đầu] Đang bóc tách dữ liệu từ ${urls.length} nguồn học liệu...`);
-
-        let collected = '';
-        for (let i = 0; i < urls.length; i++) {
-          const u = urls[i];
-          log(`[${i + 1}/${urls.length}] Xử lý: ${u}...`);
-          const extracted = await crawlSingleUrl(u, log);
-          collected += `\n\n` + extracted;
-        }
-
-        // Chạy thuật toán Regex Parser thuần để trích xuất mảng câu hỏi
-        currentParsedQuestions = parseExamTextFromWeb(collected);
-        log(`⚡ Thuật toán đã nhận diện thành công: ${currentParsedQuestions.length} câu hỏi trắc nghiệm hợp lệ!`, 'ok');
-
-        resBox.style.display = 'block';
-        cleanText.value = collected.trim();
-        statusLabel.textContent = `Đã bóc tách thành công ${currentParsedQuestions.length} câu hỏi chuẩn hóa:`;
-      };
-
-      $('#btn-save-crawl', m.b).onclick = () => {
-        const val = cleanText.value.trim();
-        S.web_source = val;
-        S.bank = (S.bank || []).filter(q => q.src !== 'web');
-        const webQs = currentParsedQuestions.length ? currentParsedQuestions : parseExamTextFromWeb(val);
-        webQs.forEach(q => { q.subject = $('#cfg-subject').value; q.grade = $('#cfg-grade').value; q.topic = getActiveTopic(); });
-        addToBank(webQs);
-        localStorage.setItem('lbai_web_source', val);
-        save();
-        updateBadges();
-        renderBank();
-        toast(`✓ Đã nạp ${webQs.length} câu hỏi vào ngân hàng đề thành công!`);
-        m.close();
-      };
-
-      $('#btn-clear-crawl', m.b).onclick = () => {
-        S.web_source = '';
-        S.bank = (S.bank || []).filter(q => q.src !== 'web');
-        localStorage.removeItem('lbai_web_source');
-        save();
-        updateBadges();
-        toast('Đã xóa dữ liệu nguồn web');
-        m.close();
-      };
-    },
+    'import-web': () => openSmartImport(renderBank, {web: true}),
     'import-pdf': () => openSmartImport(renderBank),
     'import-sample': () => importSample(renderBank),
     'crop-import': () => $('#crop-file').click(),
@@ -3484,7 +3259,7 @@ if (IS_LOCAL && window.LB && LB.api) LB.api.get('/api/server-info').then(r => { 
 const printUrl = () => PRINT_URL || (IS_LOCAL ? '' : location.origin + '/login.html');
 function printHeadHTML() {
   const u = printUrl(), qr = u && window.QR ? QR.svg(u, {px: 64}) : '';
-  return `<div class="print-run-head">${qr}<div><b>Learning by AI</b> — làm bài online và xem điểm tại:<br><span class="print-run-url">${u ? esc(u.replace(/^https?:\/\//, '')) : '(địa chỉ do giáo viên cung cấp)'}</span>${qr ? '<br><small>Quét mã QR bằng camera điện thoại để vào hệ thống</small>' : ''}</div></div>`;
+  return `<div class="print-run-head">${qr}<div><b>Learning with NA</b> — làm bài online và xem điểm tại:<br><span class="print-run-url">${u ? esc(u.replace(/^https?:\/\//, '')) : '(địa chỉ do giáo viên cung cấp)'}</span>${qr ? '<br><small>Quét mã QR bằng camera điện thoại để vào hệ thống</small>' : ''}</div></div>`;
 }
 const printFootHTML = () => `<div class="print-run-foot">${esc(PRINT_FOOT)}</div>`;
 // run = true: đầu/cuối trang lặp lại trên MỌI trang in (bảng có thead/tfoot: trình duyệt tự lặp lại và chừa chỗ cho chúng ở từng trang);

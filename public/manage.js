@@ -55,14 +55,14 @@ async function drawQrCard() {
   const sel = $('#qr-sel'); if (sel) sel.onchange = () => { qrIdx = +sel.value; drawQrCard(); };
   $('#qr-hide').onclick = () => { qrPref('open', '0'); drawQrCard(); };
   $('#qr-copy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Đã sao chép địa chỉ'); } catch (e) { toast('Không sao chép được — hãy bôi đen địa chỉ để sao chép'); } };
-  $('#qr-big').onclick = () => modal(`<div style="text-align:center"><h2 style="font-size:24px">📱 Quét mã để vào Learning by AI</h2>
+  $('#qr-big').onclick = () => modal(`<div style="text-align:center"><h2 style="font-size:24px">📱 Quét mã để vào Learning with NA</h2>
     <div style="display:inline-block;padding:10px;background:#fff;border-radius:12px">${QR.svg(url, {px: Math.max(220, Math.min(520, Math.floor(window.innerHeight * 0.62))), label: 'Mã QR đăng nhập'})}</div>
     <div style="font-size:22px;font-weight:700;margin-top:10px;word-break:break-all">${esc(url)}</div>
     <p style="font-size:14px;color:#475467">Kết nối cùng mạng wifi → mở camera → quét mã → đăng nhập bằng tài khoản thầy cô đã phát.</p></div>`, true);
   $('#qr-print').onclick = () => {
     const w = window.open('', '_blank'); if (!w) return toast('Trình duyệt đang chặn cửa sổ in — hãy cho phép pop-up');
     w.document.write(`<html><head><meta charset="utf-8"><title>Mã QR đăng nhập</title><style>body{font-family:Arial,sans-serif;text-align:center;padding:30px}svg{margin:20px auto}</style></head><body>
-      <h1>Quét mã để vào Learning by AI</h1>${QR.svg(url, {px: 380})}<div style="font-size:22px;font-weight:bold">${esc(url)}</div>
+      <h1>Quét mã để vào Learning with NA</h1>${QR.svg(url, {px: 380})}<div style="font-size:22px;font-weight:bold">${esc(url)}</div>
       <p style="font-size:16px">Kết nối cùng mạng wifi của trường → mở camera điện thoại → quét mã → đăng nhập bằng tài khoản được phát.</p></body></html>`);
     w.document.close(); w.focus(); w.print();
   };
