@@ -2961,6 +2961,10 @@ async function openAssign(title, variations, c) {
       <label style="display:flex;gap:8px;align-items:flex-start;margin-top:4px"><input type="checkbox" id="as-cb" checked style="margin-top:3px"><span>Được <b>cộng điểm</b> khi đạt mức thưởng</span></label>
       <label style="display:flex;gap:8px;align-items:flex-start;margin-top:2px"><input type="checkbox" id="as-cn" checked style="margin-top:3px"><span>Bị <b>trừ điểm</b> khi quá hạn mà chưa nộp</span></label>
       <small style="color:#667085">Bỏ tick ô nào thì bài này không áp dụng phần đó. Đổi lại được ở tab “Bài đã giao”.</small></div>
+    <div style="font-size:13px;margin:4px 0 10px;padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:10px"><b>🛡 Chống gian lận khi làm online</b>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:4px"><input type="checkbox" id="as-pr" checked style="margin-top:3px"><span>Giám sát: ghi lại khi học sinh <b>rời trang bài làm</b> (chuyển tab, mở ứng dụng khác), chuyển cửa sổ, bấm phím chụp màn hình, sao chép / dán, mở bài ở tab hay máy khác. Đề bị làm mờ khi rời trang; không cho sao chép đề.</span></label>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:6px">Tự nộp bài khi vi phạm <input type="number" id="as-prm" min="0" max="50" value="0" style="width:64px;padding:6px;border:1px solid var(--line);border-radius:6px"> lần <small style="color:#667085">(0 = chỉ ghi lại, không tự nộp)</small></label>
+      <small style="display:block;color:#667085;margin-top:4px">Trang web không phát hiện được chụp màn hình bằng nút cứng của điện thoại hay chụp bằng máy khác — đây là dấu hiệu để thầy cô xem xét, không phải bằng chứng chắc chắn.</small></div>
     <div class="lb-note">Học sinh chỉ nhận được đề (không có đáp án). Hệ thống tự chấm câu trắc nghiệm, đúng/sai, trả lời ngắn; câu tự luận giáo viên chấm riêng. Sau khi nộp, học sinh vào <b>Bài của tôi → 📖 Xem lại bài</b> để xem lại bài làm.</div>
     <button class="btn btn-blue" id="as-go">✓ Giao bài</button>`);
   if (variations.length < 2 && c.kindKey !== 'personal') $('#as-d', m.b).value = 'alt';
@@ -3091,7 +3095,7 @@ async function openAssign(title, variations, c) {
         title: t, class_id: +$('#as-c', m.b).value, dist_mode: sendMode,
         ...(sendMap ? {variation_map: sendMap} : {}),
         due_at: dv ? Math.floor(new Date(dv).getTime() / 1000) : null, duration_min: +$('#as-min', m.b).value || 0,
-        max_attempts: +$('#as-try', m.b).value || 1, show_result: show, count_bonus: $('#as-cb', m.b).checked, count_penalty: $('#as-cn', m.b).checked,
+        max_attempts: +$('#as-try', m.b).value || 1, show_result: show, count_bonus: $('#as-cb', m.b).checked, count_penalty: $('#as-cn', m.b).checked, proctor: $('#as-pr', m.b).checked, proctor_max: Math.max(0, Math.min(50, Math.floor(+$('#as-prm', m.b).value) || 0)),
         exam: {title: t, subject: c.subject, grade: c.grade, topic: c.topic, variations: sendVars.map(v => ({code: v.code, name: v.name, desc: v.desc, questions: v.questions}))}
       });
       const tiers = r.tiers ? `<p style="font-size:12px;color:#475467">Phân mức: ${r.tiers.map((n, i) => `<b>${esc(variations[i] ? variations[i].code : 'Mức ' + (i + 1))}</b> ${n} HS`).join(' · ')}</p>` : '';
@@ -3193,6 +3197,9 @@ function runExam(data, o) {
   try { const sv = JSON.parse(localStorage.getItem(KEYS) || 'null'); if (sv && sv.length === qs.length) ans = sv; } catch (e) { /* bỏ qua */ }
   const m = modal('', 1, true), b = m.b;
   let left = data.remaining, tick = null, sent = false;
+  // Giám sát chống gian lận (bài được giao có bật): ghi nhận rời trang / chuyển ứng dụng, chuyển cửa sổ, phím chụp màn hình, sao chép / dán, mở 2 tab
+  const P = o.assignmentId && data.proctor && data.proctor.on ? {n: data.proctor.n || 0, max: data.proctor.max || 0, q: [], t: null, dialog: false} : null;
+  const stopP = new AbortController();
   const answered = () => ans.filter(a => a != null && a !== '' && !(Array.isArray(a) && a.every(x => x == null))).length;
   const persist = () => { try { localStorage.setItem(KEYS, JSON.stringify(ans)); } catch (e) { /* bỏ qua */ } };
   const lbl = (q, j, t) => `<b>${q.opts && q.opts.length === 2 ? '' : 'ABCD'[j] + '.'}</b> ${optText(q, t) || ''}`;
@@ -3208,7 +3215,8 @@ function runExam(data, o) {
   const fmtT = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   b.innerHTML = `<h2>${esc(data.title)} · ${esc(data.code)}</h2>
     <div class="timer" id="tm"><span id="tl">${left == null ? 'Không giới hạn thời gian' : '⏱ ' + fmtT(left)}</span><span id="tp"></span></div>
-    <div id="ql" style="max-height:62vh;overflow:auto;padding-right:4px">${qs.map(qHTML).join('')}</div>
+    ${P ? `<div class="proc-note" id="pnote">🛡 <b>Bài có giám sát.</b> Hệ thống ghi lại khi bạn rời trang bài làm (chuyển tab, mở ứng dụng khác), chuyển sang cửa sổ khác, bấm phím chụp màn hình, sao chép đề hoặc mở bài ở tab khác. Giáo viên sẽ thấy số lần${P.max ? ` — đủ <b>${P.max} lần</b> bài sẽ <b>tự nộp</b>` : ''}. <span id="pcnt"></span>${document.fullscreenEnabled ? ' <button type="button" class="btn btn-outline sm" id="pfs">⛶ Làm bài toàn màn hình</button>' : ''}</div>` : ''}
+    <div id="ql" class="${P ? 'proc-ql' : ''}" style="max-height:62vh;overflow:auto;padding-right:4px">${qs.map(qHTML).join('')}</div>
     <div class="lb-row" style="margin-top:12px"><button class="btn btn-blue" id="sb">📨 Nộp bài</button><span style="font-size:11px;color:#667085">Bài làm được lưu tạm trên máy này; đóng trình duyệt vẫn có thể mở lại để làm tiếp.</span></div>`;
   const progress = () => { $('#tp', b).textContent = `Đã làm ${answered()}/${qs.length}`; };
   progress();
@@ -3224,18 +3232,22 @@ function runExam(data, o) {
     if (sent) return;
     if (!auto) {
       const miss = qs.length - answered();
-      if (miss && !confirm(`Bạn còn ${miss} câu chưa làm. Vẫn nộp bài?`)) return;
+      if (P) P.dialog = true;   // hộp xác nhận làm cửa sổ mất focus: không tính là vi phạm
+      const ok = !miss || confirm(`Bạn còn ${miss} câu chưa làm. Vẫn nộp bài?`);
+      if (P) setTimeout(() => { P.dialog = false; }, 400);
+      if (!ok) return;
     }
     sent = true; clearInterval(tick); $('#sb', b).disabled = true;
     let res;
-    try { res = await LB.api.post(o.submitUrl || `/api/assignments/${o.assignmentId}/submit`, {answers: ans}); }
+    try { res = await LB.api.post(o.submitUrl || `/api/assignments/${o.assignmentId}/submit`, {answers: ans, ...(auto === 'proctor' ? {proctor_auto: true} : {})}); }
     catch (e) { sent = false; $('#sb', b).disabled = false; return toast(e.message); }
+    stopP.abort(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     try { localStorage.removeItem(KEYS); } catch (e) { /* bỏ qua */ }
     showResult(res, auto);
   };
   const showResult = (res, auto) => {
     const rv = res.details ? reviewHTML(res.questions, res.details) + ((o.assignmentId || o.submitUrl) ? '<div class="lb-note" style="margin-top:8px">🚩 Thấy đáp án nào sai? Bấm <b>Đóng</b>, rồi vào <b>📖 Xem lại bài</b> (hoặc <b>Xem lại</b> ở lịch sử luyện tập) và bấm <b>Báo đáp án sai</b> ở câu đó — có thể đính kèm ảnh để giáo viên kiểm tra.</div>' : '') : `<div class="lb-note">${esc(res.reveal_note || 'Giáo viên chưa cho xem đáp án chi tiết. Kết quả sẽ được thông báo sau.')} Bạn có thể xem lại bài làm bất cứ lúc nào ở mục <b>Bài của tôi → 📖 Xem lại bài</b>.</div>`;
-    b.innerHTML = `<h2>Kết quả · ${esc(data.title)}</h2>${auto ? '<div class="lb-note">⏰ Hết giờ — bài của bạn đã được nộp tự động.</div>' : ''}
+    b.innerHTML = `<h2>Kết quả · ${esc(data.title)}</h2>${auto === 'proctor' ? `<div class="lb-note" style="background:#fef2f2;border-color:#fecaca;color:#991b1b">⛔ Bài đã tự nộp vì rời khỏi bài làm / vi phạm quy chế ${P ? P.n : ''} lần (giáo viên đặt tối đa ${P ? P.max : ''} lần).</div>` : auto ? '<div class="lb-note">⏰ Hết giờ — bài của bạn đã được nộp tự động.</div>' : ''}
       <div style="text-align:center;margin:8px 0 14px">${res.points ? `<div class="res-big">${String(res.score).replace('.', ',')}<small style="font-size:16px;color:#667085"> / ${String(res.max).replace('.', ',')} điểm</small></div>
       <div style="font-size:13px;color:#475467">Quy ra thang 10: <b>${res.score10 == null ? '—' : String(res.score10).replace('.', ',')}</b> · thời gian làm bài <b>${fmtT(res.spent_sec || 0)}</b>${res.duration_min ? ` / ${res.duration_min} phút` : ''}${res.overtime ? ' · <b style="color:#b91c1c">quá giờ</b>' : ''}</div>`
       : `<div class="res-big">${res.score10 == null ? '—' : String(res.score10).replace('.', ',')}<small style="font-size:16px;color:#667085"> / 10</small></div>
@@ -3245,6 +3257,55 @@ function runExam(data, o) {
     $('#cl', b).onclick = () => { m.close(); o.after && o.after(); };
   };
   $('#sb', b).onclick = () => submit(false);
+  if (P) {
+    const sig = {signal: stopP.signal}, url = `/api/assignments/${o.assignmentId}/proctor`;
+    const LBL = {hidden: 'rời khỏi trang bài làm', blur: 'chuyển sang cửa sổ khác', print: 'bấm phím chụp màn hình', copy: 'sao chép nội dung đề', paste: 'dán nội dung vào bài làm', fullscreen: 'thoát toàn màn hình', multitab: 'mở bài làm ở tab khác'};
+    const upd = () => { const c = $('#pcnt', b); if (c) c.innerHTML = P.n ? `<b style="color:#b91c1c">Đã ghi nhận ${P.n}${P.max ? '/' + P.max : ''} lần.</b>` : ''; };
+    const flush = async () => {
+      clearTimeout(P.t); if (!P.q.length) return;
+      const events = P.q.splice(0, 20);
+      try {   // keepalive: vẫn gửi được khi học sinh đóng tab / chuyển ứng dụng ngay sau đó
+        const r = await fetch(url, {method: 'POST', keepalive: true, credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'fetch'}, body: JSON.stringify({events})});
+        const j = r.ok ? await r.json() : null;
+        if (j && j.on) { P.n = j.n; upd(); if (j.auto && !sent) submit('proctor'); }
+      } catch (e) { /* mất mạng: bỏ qua */ }
+    };
+    const report = (k, sec, now) => {
+      if (sent) return;
+      P.q.push(sec == null ? {k} : {k, sec});
+      if (k !== 'return') { P.n++; upd(); toast(`⚠ Đã ghi nhận: ${LBL[k]}${P.max ? ` (lần ${P.n}/${P.max})` : ''}. Giáo viên sẽ thấy điều này.`); }
+      if (now) flush(); else { clearTimeout(P.t); P.t = setTimeout(flush, 400); }
+    };
+    const away = on => b.classList.toggle('proc-away', on);   // làm mờ đề khi rời trang (ảnh chụp / ảnh xem trước ứng dụng không thấy rõ đề)
+    let leftAt = 0, blurAt = 0, blurT = null;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { clearTimeout(blurT); if (blurAt) { blurAt = 0; } leftAt = Date.now(); away(true); report('hidden', null, true); }
+      else if (leftAt) { report('return', Math.round((Date.now() - leftAt) / 1000)); leftAt = 0; away(false); }
+    }, sig);
+    window.addEventListener('blur', () => {
+      if (document.hidden || P.dialog) return;
+      away(true);
+      blurT = setTimeout(() => { if (!document.hidden && !P.dialog && !document.hasFocus()) { blurAt = Date.now(); report('blur'); } }, 700);
+    }, sig);
+    window.addEventListener('focus', () => { clearTimeout(blurT); away(false); if (blurAt) { report('return', Math.round((Date.now() - blurAt) / 1000)); blurAt = 0; } }, sig);
+    document.addEventListener('keyup', e => { if (e.key === 'PrintScreen') { report('print'); try { navigator.clipboard.writeText(''); } catch (er) { /* bỏ qua */ } } }, sig);
+    document.addEventListener('keydown', e => { if (e.metaKey && e.shiftKey && ['3', '4', '5', 's', 'S'].includes(e.key)) report('print'); }, sig);
+    b.addEventListener('copy', e => { e.preventDefault(); report('copy'); }, sig);
+    b.addEventListener('cut', e => { e.preventDefault(); report('copy'); }, sig);
+    b.addEventListener('paste', e => { e.preventDefault(); report('paste'); }, sig);
+    b.addEventListener('contextmenu', e => { if (!e.target.closest('input,textarea')) e.preventDefault(); }, sig);
+    if ('BroadcastChannel' in window) {   // cùng bài mở ở tab khác của trình duyệt này
+      const ch = new BroadcastChannel('lbna-exam-' + data.submission_id);
+      ch.onmessage = ev => { if (ev.data === 'hello') { report('multitab', null, true); ch.postMessage('here'); } else if (ev.data === 'here') toast('⚠ Bài này đang mở ở một tab khác — hãy đóng tab kia.'); };
+      ch.postMessage('hello'); stopP.signal.addEventListener('abort', () => ch.close());
+    }
+    const fs = $('#pfs', b);
+    if (fs) {
+      fs.onclick = () => document.documentElement.requestFullscreen().then(() => { fs.hidden = true; }).catch(() => toast('Trình duyệt không cho bật toàn màn hình'));
+      document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !sent) { fs.hidden = false; if (!document.hidden && document.hasFocus()) report('fullscreen'); } }, sig);
+    }
+    upd();
+  }
   if (left != null) {
     const upd = () => { $('#tl', b).textContent = '⏱ ' + fmtT(Math.max(0, left)); $('#tm', b).classList.toggle('low', left <= 60); };
     tick = setInterval(() => { left--; upd(); if (left <= 0) submit(true); }, 1000);

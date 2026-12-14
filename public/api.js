@@ -143,22 +143,46 @@ LB.ready = (async () => {
 })();
 
 /* PWA: đăng ký service worker (chỉ lưu đệm giao diện, không lưu /api/) và nút “Cài app lên điện thoại”.
-   Android/Chrome: dùng hộp cài đặt của trình duyệt. iPhone/iPad (Safari không có hộp cài): hiện hướng dẫn Chia sẻ → Thêm vào MH chính. */
+   Trên điện thoại nút LUÔN hiện (trừ khi đang mở trong app đã cài): trình duyệt có hộp cài (Chrome/Edge Android) thì mở hộp đó,
+   không có thì hiện hướng dẫn đúng theo trình duyệt (Safari/Chrome iPhone, Chrome/Cốc Cốc/Samsung Android, trình duyệt trong Zalo/Facebook).
+   Thêm một thanh gợi ý nhỏ ở cuối màn hình; bấm × thì ẩn 30 ngày. */
 (function () {
   if ('serviceWorker' in navigator && window.isSecureContext) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => { /* bỏ qua */ }));
+  const ua = navigator.userAgent;
   const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const android = /android/i.test(ua), mobile = ios || android || /mobile/i.test(ua);
+  const inApp = /zalo|fban|fbav|fb_iab|fbios|instagram|line\/|messenger|tiktok/i.test(ua);
   let prompt = null;
-  const sync = () => document.querySelectorAll('.install-app').forEach(b => { b.hidden = standalone() || !(prompt || ios); b.onclick = install; });
+  const STEPS = () => {
+    const li = a => '<ol style="font-size:15px;line-height:1.9;padding-left:20px;margin:0 0 12px">' + a.map(x => `<li>${x}</li>`).join('') + '</ol>';
+    if (inApp) return ['Mở bằng trình duyệt trước đã', li(['Bạn đang mở trang trong <b>Zalo / Facebook</b> — ở đây không cài app được', 'Bấm nút <b>⋯</b> (hoặc <b>⋮</b>) ở góc trên bên phải', `Chọn <b>Mở bằng trình duyệt</b> (${ios ? 'Safari' : 'Chrome'})`, 'Ở trang vừa mở, bấm lại <b>📲 Cài app lên điện thoại</b>'])];
+    if (ios && /crios|fxios|edgios/i.test(ua)) return ['Cài app lên iPhone / iPad', li(['Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) ở bên phải thanh địa chỉ', 'Chọn <b>Thêm vào MH chính</b>', 'Bấm <b>Thêm</b>']) + '<p style="font-size:13px;color:#667085;margin:0 0 8px">Không thấy mục này? Mở trang bằng <b>Safari</b> rồi làm như trên.</p>'];
+    if (ios) return ['Cài app lên iPhone / iPad', li(['Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) ở thanh dưới của Safari', 'Kéo xuống, chọn <b>Thêm vào MH chính</b>', 'Bấm <b>Thêm</b> ở góc trên bên phải'])];
+    if (/samsungbrowser/i.test(ua)) return ['Cài app (Samsung Internet)', li(['Bấm nút <b>≡</b> (menu) ở thanh dưới', 'Chọn <b>Thêm trang vào</b> → <b>Màn hình chính</b>', 'Bấm <b>Thêm</b>'])];
+    if (/coc_coc|coccoc/i.test(ua)) return ['Cài app (Cốc Cốc)', li(['Bấm nút <b>⋮</b> (menu)', 'Chọn <b>Thêm vào màn hình chính</b>', 'Bấm <b>Thêm</b>'])];
+    return ['Cài app lên điện thoại', li(['Bấm nút <b>⋮</b> ở góc trên bên phải trình duyệt', 'Chọn <b>Cài đặt ứng dụng</b> hoặc <b>Thêm vào màn hình chính</b>', 'Bấm <b>Cài đặt</b> / <b>Thêm</b>'])];
+  };
   async function install() {
-    if (prompt) { prompt.prompt(); const r = await prompt.userChoice.catch(() => null); prompt = null; sync(); if (r && r.outcome === 'accepted') LB.toast('Đã cài Learning with NA lên màn hình chính'); return; }
-    LB.modal(`<h2>Cài app lên iPhone / iPad</h2><ol style="font-size:15px;line-height:1.9;padding-left:20px;margin:0 0 14px">
-      <li>Mở trang này bằng <b>Safari</b></li><li>Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) ở thanh dưới</li>
-      <li>Chọn <b>Thêm vào MH chính</b> rồi bấm <b>Thêm</b></li></ol>
-      <p style="font-size:13px;color:#667085;margin:0">Biểu tượng <b>Learning NA</b> sẽ xuất hiện trên màn hình chính, mở ra toàn màn hình như app.</p>`);
+    if (prompt) {   // hộp cài của trình duyệt; lỗi (hộp đã dùng / bị chặn) thì chuyển sang hướng dẫn
+      try { await prompt.prompt(); const r = await prompt.userChoice; prompt = null; sync(); if (r && r.outcome === 'accepted') { hideBar(); LB.toast('Đã cài Learning with NA lên màn hình chính'); } return; } catch (e) { prompt = null; }
+    }
+    const [t, body] = STEPS();
+    LB.modal(`<h2>📲 ${t}</h2>${body}<p style="font-size:13px;color:#667085;margin:0">Biểu tượng <b>Learning NA</b> sẽ xuất hiện trên màn hình chính, mở ra toàn màn hình như app.</p>`);
   }
+  const KEY = 'lbna_install_hide', hidden = () => { try { return Date.now() - (+localStorage.getItem(KEY) || 0) < 30 * 864e5; } catch (e) { return false; } };
+  function hideBar() { const b = document.getElementById('install-bar'); if (b) b.remove(); document.body.classList.remove('has-install-bar'); }
+  function bar() {
+    if (!document.body || document.getElementById('install-bar') || standalone() || !mobile || hidden()) return;
+    const d = document.createElement('div'); d.id = 'install-bar';
+    d.innerHTML = '<img src="icons/icon-192.png" alt="" width="40" height="40"><div><b>Cài Learning with NA</b><span>Mở nhanh từ màn hình chính như app</span></div><button type="button" class="ib-go">Cài app</button><button type="button" class="ib-x" aria-label="Ẩn gợi ý">×</button>';
+    d.querySelector('.ib-go').onclick = install;
+    d.querySelector('.ib-x').onclick = () => { try { localStorage.setItem(KEY, String(Date.now())); } catch (e) { /* bỏ qua */ } hideBar(); };
+    document.body.append(d); document.body.classList.add('has-install-bar');
+  }
+  const sync = () => { document.querySelectorAll('.install-app').forEach(b => { b.hidden = standalone() || !(prompt || mobile); b.onclick = install; }); if (standalone()) hideBar(); else bar(); };
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; sync(); });
-  window.addEventListener('appinstalled', () => { prompt = null; sync(); });
+  window.addEventListener('appinstalled', () => { prompt = null; hideBar(); sync(); });
   LB.syncInstall = sync;
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync); else sync();
 })();

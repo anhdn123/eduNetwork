@@ -109,10 +109,19 @@ async function start(a) {
         $$('[data-v]', m.b).forEach(btn => btn.onclick = () => { m.close(); ok(+btn.dataset.v); });
       });
     }
-    if (!confirm(a.doing ? 'Tiếp tục bài đang làm dở?' : `Bắt đầu làm bài “${a.title}”?${a.duration_min ? `\nĐồng hồ ${a.duration_min} phút sẽ chạy ngay và không dừng lại được.` : ''}`)) return;
-    const data = await api.post(`/api/assignments/${a.id}/start`, variation === undefined ? {} : {variation});
+    const proc = a.proctor ? `\n\n🛡 Bài có giám sát: rời trang bài làm (chuyển tab, mở ứng dụng khác), chụp màn hình bằng phím, sao chép đề, mở bài ở tab khác đều bị ghi lại và giáo viên sẽ thấy.${a.proctor_max ? ` Vi phạm ${a.proctor_max} lần bài sẽ tự nộp.` : ''}` : '';
+    if (!confirm((a.doing ? 'Tiếp tục bài đang làm dở?' : `Bắt đầu làm bài “${a.title}”?${a.duration_min ? `\nĐồng hồ ${a.duration_min} phút sẽ chạy ngay và không dừng lại được.` : ''}`) + proc)) return;
+    const data = await api.post(`/api/assignments/${a.id}/start`, {...(variation === undefined ? {} : {variation}), client: tabId()});
     LBX.runExam({...data, title: a.title}, {assignmentId: a.id, after: draw});
   } catch (e) { toast(e.message); }
+}
+// mã ngẫu nhiên của tab trình duyệt (giữ khi tải lại trang, khác nhau giữa các tab): giám sát biết bài được mở ở tab / thiết bị khác
+function tabId() {
+  try {
+    let t = sessionStorage.getItem('lbna_tab');
+    if (!t) { t = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => x.toString(16).padStart(2, '0')).join(''); sessionStorage.setItem('lbna_tab', t); }
+    return t;
+  } catch (e) { return undefined; }
 }
 /* ---------- Tự luyện tập: học sinh tự tạo đề từ các chuyên đề giáo viên đã mở cho lớp ---------- */
 const TYPE_VN = {mcq: 'Trắc nghiệm', tf: 'Đúng/Sai', short: 'Trả lời ngắn'};

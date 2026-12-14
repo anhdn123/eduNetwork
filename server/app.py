@@ -764,9 +764,10 @@ def r_assign_new(c):
                           json.dumps(vs, ensure_ascii=False), db.now()))
     due = b.get("due_at")
     due = int(due) if isinstance(due, (int, float)) and due > 0 else None
-    acur = c.con.execute("INSERT INTO assignments(exam_id,owner_id,class_id,title,dist_mode,due_at,duration_min,max_attempts,show_result,count_bonus,count_penalty,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+    acur = c.con.execute("INSERT INTO assignments(exam_id,owner_id,class_id,title,dist_mode,due_at,duration_min,max_attempts,show_result,count_bonus,count_penalty,proctor,proctor_max,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                          (ecur.lastrowid, c.user["id"], cls["id"], title, mode, due, need_int(b, "duration_min", 0, 300, 0),
-                          need_int(b, "max_attempts", 1, 10, 1), show, 0 if b.get("count_bonus") is False else 1, 0 if b.get("count_penalty") is False else 1, db.now()))
+                          need_int(b, "max_attempts", 1, 10, 1), show, 0 if b.get("count_bonus") is False else 1, 0 if b.get("count_penalty") is False else 1,
+                          0 if b.get("proctor") is False else 1, need_int(b, "proctor_max", 0, 50, 0), db.now()))
     tiers = [0] * len(vs)
     if plan is None:
         rnd = balanced_random(len(students), len(vs)) if mode == "random" else None
@@ -805,7 +806,7 @@ def r_assign_list(c):
             bests = [s["best"] for s in subs if s["best"] is not None]
             out.append({"id": a["id"], "title": a["title"], "class_id": a["class_id"], "class_name": a["cname"], "due_at": a["due_at"],
                         "duration_min": a["duration_min"], "dist_mode": a["dist_mode"], "closed": bool(a["closed"]), "created_at": a["created_at"],
-                        "max_attempts": a["max_attempts"], "show_result": a["show_result"], "count_bonus": bool(a["count_bonus"]), "count_penalty": bool(a["count_penalty"]),
+                        "max_attempts": a["max_attempts"], "show_result": a["show_result"], "count_bonus": bool(a["count_bonus"]), "count_penalty": bool(a["count_penalty"]), "proctor": bool(a["proctor"]), "proctor_max": a["proctor_max"],
                         "total": tot, "submitted": len(subs), "avg": round(sum(bests) / len(bests), 2) if bests else None})
         return {"assignments": out}
     if u["role"] == "student":
@@ -819,7 +820,7 @@ def r_assign_list(c):
             best = max((score10(s["score"], s["max_score"]) or 0 for s in done), default=None)
             out.append({"id": a["id"], "title": a["title"], "class_name": a["cname"], "due_at": a["due_at"], "duration_min": a["duration_min"],
                         "closed": bool(a["closed"]), "free": a["variation"] is None, "attempts": len(done), "max_attempts": a["max_attempts"],
-                        "doing": bool(doing), "best": best, "show_result": a["show_result"], "reveal": can_reveal(a), "count_bonus": bool(a["count_bonus"]), "count_penalty": bool(a["count_penalty"]),
+                        "doing": bool(doing), "best": best, "show_result": a["show_result"], "reveal": can_reveal(a), "count_bonus": bool(a["count_bonus"]), "count_penalty": bool(a["count_penalty"]), "proctor": bool(a["proctor"]), "proctor_max": a["proctor_max"],
                         "last_submitted": done[-1]["submitted_at"] if done else None,
                         "last_sub_id": done[-1]["id"] if done else None})
         return {"assignments": out}
@@ -875,13 +876,16 @@ def r_assign_results(c):
                     "score10": score10(best["score"], best["max_score"]) if best else None,
                     "late": bool(best["late"]) if best else False, "submitted_at": best["submitted_at"] if best else None,
                     "sub_id": best["id"] if best else None,
-                    "spent_sec": spent_of(best) if best else None, "n_q": len(vs[var]["questions"]) if best and var is not None and var < len(vs) else None})
+                    "spent_sec": spent_of(best) if best else None, "n_q": len(vs[var]["questions"]) if best and var is not None and var < len(vs) else None,
+                    "proctor": proctor_view(best) if best else (proctor_view(subs[-1]) if subs else None)})
     spents = sorted(r["spent_sec"] for r in out if r["spent_sec"] is not None)
     median = spents[len(spents) // 2] if len(spents) >= 4 else None
     for r in out:
         r["fast"], r["fast_why"] = fast_flag(r["spent_sec"], r["n_q"], median)
         r["sec_per_q"] = round(r["spent_sec"] / r["n_q"], 1) if r["spent_sec"] is not None and r["n_q"] else None
-    return {"results": out, "median_sec": median, "fast_n": sum(1 for r in out if r["fast"]), "fast_sec_per_q": FAST_SEC_PER_Q}
+    return {"results": out, "median_sec": median, "fast_n": sum(1 for r in out if r["fast"]), "fast_sec_per_q": FAST_SEC_PER_Q,
+            "proctor": bool(a["proctor"]), "proctor_max": a["proctor_max"], "proctor_labels": PROCTOR_KINDS,
+            "proctor_n": sum(1 for r in out if r["proctor"] and r["proctor"]["n"])}
 
 
 @route("GET", r"/api/submissions/(\d+)", TEACHER_ROLES)
@@ -898,7 +902,8 @@ def r_sub_get(c):
     return {"student": stu["name"], "questions": qs, "code": ex[s["variation"]]["code"],
             "answers": json.loads(s["answers"] or "[]"), "details": json.loads(s["details"] or "[]"), "score": s["score"], "max": s["max_score"],
             "manual": manual, "submitted": bool(s["submitted_at"]), "started_at": s["started_at"], "submitted_at": s["submitted_at"], "spent_sec": spent,
-            "sec_per_q": round(spent / len(qs), 1) if spent is not None and qs else None, "fast": fast_flag(spent, len(qs), None)[0]}
+            "sec_per_q": round(spent / len(qs), 1) if spent is not None and qs else None, "fast": fast_flag(spent, len(qs), None)[0],
+            "proctor": proctor_view(s), "proctor_labels": PROCTOR_KINDS}
 
 
 def recompute_score(con, sub):
@@ -1016,8 +1021,14 @@ def r_assign_edit(c):
             if not isinstance(c.body[k], bool):
                 raise ApiError(400, f"“{k}” phải là true hoặc false")
             flags[k] = 1 if c.body[k] else 0
-    c.con.execute("UPDATE assignments SET due_at=?, max_attempts=?, show_result=?, count_bonus=?, count_penalty=? WHERE id=?",
-                  (due, att, show, flags["count_bonus"], flags["count_penalty"], a["id"]))
+    proc = a["proctor"]
+    if "proctor" in c.body:
+        if not isinstance(c.body["proctor"], bool):
+            raise ApiError(400, "“proctor” phải là true hoặc false")
+        proc = 1 if c.body["proctor"] else 0
+    pmax = need_int(c.body, "proctor_max", 0, 50, a["proctor_max"])
+    c.con.execute("UPDATE assignments SET due_at=?, max_attempts=?, show_result=?, count_bonus=?, count_penalty=?, proctor=?, proctor_max=? WHERE id=?",
+                  (due, att, show, flags["count_bonus"], flags["count_penalty"], proc, pmax, a["id"]))
     note = "".join(f" · {lab} {'có' if flags[k] else 'không'}" for k, lab in (("count_bonus", "cộng điểm"), ("count_penalty", "trừ điểm")) if flags[k] != a[k])
     audit(c.con, c.user["id"], "edit_assignment", a["title"] + note)
     return {"ok": True}
@@ -1132,8 +1143,93 @@ def r_start(c):
         sid, started = cur.lastrowid, now
     v = ex[var]
     remain = max(0, a["duration_min"] * 60 - (now - started)) if a["duration_min"] else None
+    pn = 0
+    if a["proctor"]:
+        cl = c.body.get("client")
+        row = c.con.execute("SELECT * FROM submissions WHERE id=?", (sid,)).fetchone()
+        pr = proctor_load(row)
+        if isinstance(cl, str) and re.fullmatch(r"[A-Za-z0-9_-]{6,40}", cl):
+            cls_ = pr.setdefault("clients", [])
+            if cl not in cls_:
+                if cls_:   # bài đang làm dở được mở ở một tab / thiết bị khác
+                    proctor_add(pr, [("newclient", None)], now - started)
+                if len(cls_) < 20:
+                    cls_.append(cl)
+                proctor_save(c.con, sid, pr)
+        pn = pr.get("n", 0)
     return {"submission_id": sid, "code": v["code"], "title": a["title"], "duration_min": a["duration_min"], "remaining": remain,
+            "proctor": {"on": bool(a["proctor"]), "max": a["proctor_max"], "n": pn},
             "questions": [grading.sanitize_question(q) for q in v["questions"]]}
+
+
+# ---------- Giám sát chống gian lận khi làm bài online ----------
+# Trình duyệt báo các sự kiện nghi vấn trong lúc làm bài; máy chủ ghi số lần theo loại và nhật ký (giây tính từ lúc bắt đầu).
+# Trang web KHÔNG thể biết chắc học sinh chụp màn hình bằng phím cứng điện thoại hay chụp bằng máy khác: đây là dấu hiệu để giáo viên xem xét, không phải bằng chứng.
+PROCTOR_KINDS = {"hidden": "Rời khỏi trang bài làm (chuyển tab / mở ứng dụng khác)", "blur": "Chuyển sang cửa sổ khác",
+                 "print": "Bấm phím chụp màn hình", "copy": "Sao chép nội dung đề", "paste": "Dán nội dung vào bài làm",
+                 "fullscreen": "Thoát chế độ toàn màn hình", "multitab": "Mở bài làm ở hai tab cùng lúc",
+                 "newclient": "Mở lại bài làm ở tab / thiết bị khác"}
+PROCTOR_UNCOUNTED = {"newclient"}   # chỉ ghi lại (có thể do mở lại trình duyệt), không tính là vi phạm
+PROCTOR_MAX_EV = 200
+
+
+def proctor_load(sub):
+    try:
+        p = json.loads(sub["proctor"] or "{}")
+        return p if isinstance(p, dict) else {}
+    except (ValueError, TypeError, IndexError, KeyError):
+        return {}
+
+
+def proctor_add(p, items, at):
+    by, ev = p.setdefault("by", {}), p.setdefault("ev", [])
+    for k, sec in items:
+        if k == "return":   # quay lại trang: gắn thời gian vắng mặt vào sự kiện rời trang gần nhất
+            if ev and len(ev[-1]) == 2 and ev[-1][1] in ("hidden", "blur") and isinstance(sec, int):
+                ev[-1].append(sec)
+            continue
+        if k not in PROCTOR_KINDS:
+            continue
+        by[k] = by.get(k, 0) + 1
+        if k not in PROCTOR_UNCOUNTED:
+            p["n"] = p.get("n", 0) + 1
+        if len(ev) < PROCTOR_MAX_EV:
+            ev.append([max(0, int(at)), k])
+    return p
+
+
+def proctor_save(con, sid, p):
+    con.execute("UPDATE submissions SET proctor=? WHERE id=?", (json.dumps(p, ensure_ascii=False, separators=(",", ":")), sid))
+
+
+def proctor_view(sub):
+    p = proctor_load(sub)
+    return {"n": p.get("n", 0), "by": p.get("by", {}), "ev": p.get("ev", []), "auto": bool(p.get("auto")), "devices": len(p.get("clients", []))}
+
+
+@route("POST", r"/api/assignments/(\d+)/proctor", ("student",))
+def r_proctor(c):
+    """Học sinh (trình duyệt) báo sự kiện nghi vấn khi đang làm bài: rời trang, chuyển cửa sổ, phím chụp màn hình, sao chép/dán, mở nhiều tab."""
+    a, link = student_assignment(c, int(c.p[0]))
+    sub = c.con.execute("SELECT * FROM submissions WHERE assignment_id=? AND student_id=? AND submitted_at IS NULL ORDER BY id DESC", (a["id"], c.user["id"])).fetchone()
+    if not sub:
+        raise ApiError(400, "Không có bài làm đang mở")
+    if not a["proctor"]:
+        return {"on": False}
+    evs = c.body.get("events")
+    if not isinstance(evs, list) or not 1 <= len(evs) <= 20:
+        raise ApiError(400, "Dữ liệu giám sát không hợp lệ")
+    items = []
+    for e in evs:
+        k = e.get("k") if isinstance(e, dict) else None
+        if k not in PROCTOR_KINDS and k != "return":
+            raise ApiError(400, "Loại sự kiện không hợp lệ")
+        sec = e.get("sec")
+        items.append((k, min(int(sec), 86400) if isinstance(sec, (int, float)) and not isinstance(sec, bool) and sec >= 0 else None))
+    p = proctor_add(proctor_load(sub), items, db.now() - sub["started_at"])
+    proctor_save(c.con, sub["id"], p)
+    n, mx = p.get("n", 0), a["proctor_max"]
+    return {"on": True, "n": n, "max": mx, "auto": bool(mx and n >= mx)}
 
 
 @route("GET", r"/api/assignments/(\d+)/variations", ("student",))
@@ -1162,6 +1258,10 @@ def r_submit(c):
     sc, mx, details = grading.grade(qs, answers, reveal=False)
     c.con.execute("UPDATE submissions SET answers=?, score=?, max_score=?, details=?, late=?, submitted_at=? WHERE id=?",
                   (json.dumps(answers, ensure_ascii=False)[:200000], sc, mx, json.dumps(details, ensure_ascii=False), late, now, sub["id"]))
+    if a["proctor"] and c.body.get("proctor_auto") is True:   # trình duyệt tự nộp vì vi phạm đủ số lần giáo viên đặt
+        pr = proctor_load(sub)
+        pr["auto"] = True
+        proctor_save(c.con, sub["id"], pr)
     res = {"score": sc, "max": mx, "score10": score10(sc, mx), "late": bool(late), "essay": sum(1 for q in qs if q.get("t") == "essay"),
            "submission_id": sub["id"]}
     if can_reveal(a, now):

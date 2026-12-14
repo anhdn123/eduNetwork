@@ -2409,5 +2409,57 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(lan.post("/api/web/fetch", {"url": "ftp://example.com/x"})[0], 400)
         self.assertEqual(lan.post("/api/web/fetch", {})[0], 400)
 
+    def test_zz_proctor(self):
+        """Giám sát chống gian lận khi làm online: học sinh báo sự kiện (rời trang, chụp màn hình, sao chép…), mở ở tab khác được ghi lại,
+        đủ số lần thì báo tự nộp; giáo viên thấy số lần + nhật ký ở kết quả và bài làm; tắt giám sát thì không ghi nữa."""
+        lan = self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        cid = lan.post("/api/classes", {"name": "GIAMSAT", "grade": "9"})[1]["id"]
+        acc = lan.post("/api/students/bulk", {"class_id": cid, "rows": ["Giám Sát"]})[1]["accounts"][0]
+        q = {"id": "gs1", "t": "mcq", "q": "1+1?", "opts": ["1", "2", "3", "4"], "ans": 1}
+        body = {"title": "Kiểm tra giám sát", "class_id": cid, "dist_mode": "alt", "duration_min": 0, "max_attempts": 1, "show_result": True,
+                "proctor_max": 3, "exam": {"title": "GS", "variations": [{"code": "G1", "questions": [q]}]}}
+        st, r = lan.post("/api/assignments", body)
+        self.assertEqual(st, 200, r)
+        aid = r["id"]
+        off = lan.post("/api/assignments", {**body, "title": "Không giám sát", "proctor": False})[1]["id"]
+        lst = {a["id"]: a for a in lan.get("/api/assignments")[1]["assignments"]}
+        self.assertEqual((lst[aid]["proctor"], lst[aid]["proctor_max"], lst[off]["proctor"]), (True, 3, False))   # mặc định bật giám sát
+        stu = self.C()
+        stu.post("/api/login", {"username": acc["username"], "password": acc["password"]})
+        self.assertEqual({a["id"]: a["proctor"] for a in stu.get("/api/assignments")[1]["assignments"]}[aid], True)   # học sinh được báo trước
+        url = f"/api/assignments/{aid}/proctor"
+        self.assertEqual(stu.post(url, {"events": [{"k": "hidden"}]})[0], 400)                              # chưa bắt đầu làm
+        st, d = stu.post(f"/api/assignments/{aid}/start", {"client": "tabAAAAAA1"})
+        self.assertEqual((st, d["proctor"]), (200, {"on": True, "max": 3, "n": 0}), d)
+        stu.post(f"/api/assignments/{aid}/start", {"client": "tabAAAAAA1"})                                   # tải lại cùng tab: không ghi
+        stu.post(f"/api/assignments/{aid}/start", {"client": "tabBBBBBB2"})                                   # mở ở tab / máy khác: ghi lại, không tính vi phạm
+        self.assertEqual(lan.post(url, {"events": [{"k": "hidden"}]})[0], 403)                               # giáo viên không gửi được
+        self.assertEqual(stu.post(url, {"events": [{"k": "hack"}]})[0], 400)
+        self.assertEqual(stu.post(url, {"events": []})[0], 400)
+        st, r = stu.post(url, {"events": [{"k": "hidden"}, {"k": "return", "sec": 12}]})
+        self.assertEqual((st, r["n"], r["auto"]), (200, 1, False), r)
+        st, r = stu.post(url, {"events": [{"k": "print"}, {"k": "copy"}]})
+        self.assertEqual((r["n"], r["max"], r["auto"]), (3, 3, True), r)                                    # đủ 3 lần → trình duyệt tự nộp
+        st, r = stu.post(f"/api/assignments/{aid}/submit", {"answers": [1], "proctor_auto": True})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(stu.post(url, {"events": [{"k": "hidden"}]})[0], 400)                              # đã nộp: không ghi thêm
+        R = lan.get(f"/api/assignments/{aid}/results")[1]
+        p = R["results"][0]["proctor"]
+        self.assertEqual((R["proctor"], R["proctor_n"], p["n"], p["auto"], p["devices"]), (True, 1, 3, True, 2))
+        self.assertEqual(p["by"], {"newclient": 1, "hidden": 1, "print": 1, "copy": 1})
+        self.assertEqual([e[1] for e in p["ev"]], ["newclient", "hidden", "print", "copy"])
+        self.assertEqual(p["ev"][1][2], 12)                                                                   # thời gian vắng mặt gắn vào lần rời trang
+        self.assertIn("hidden", R["proctor_labels"])
+        sv = lan.get(f"/api/submissions/{R['results'][0]['sub_id']}")[1]
+        self.assertEqual(sv["proctor"]["n"], 3)
+        self.assertNotIn("proctor", json.dumps(stu.get(f"/api/assignments/{aid}/my")[1]) if stu.get(f"/api/assignments/{aid}/my")[0] == 200 else "")
+        # bài tắt giám sát: không ghi; giáo viên bật lại / đổi số lần được
+        stu.post(f"/api/assignments/{off}/start", {"client": "tabAAAAAA1"})
+        self.assertEqual(stu.post(f"/api/assignments/{off}/proctor", {"events": [{"k": "hidden"}]})[1], {"on": False})
+        self.assertEqual(lan.patch(f"/api/assignments/{off}", {"proctor": "có"})[0], 400)
+        self.assertEqual(lan.patch(f"/api/assignments/{off}", {"proctor": True, "proctor_max": 5})[0], 200)
+        self.assertEqual(stu.post(f"/api/assignments/{off}/proctor", {"events": [{"k": "blur"}]})[1], {"on": True, "n": 1, "max": 5, "auto": False})
+
 if __name__ == "__main__":
     unittest.main()

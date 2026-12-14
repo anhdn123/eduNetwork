@@ -352,6 +352,13 @@ def init():
     for col in ("count_bonus", "count_penalty"):
         if col not in cols:
             con.execute(f"ALTER TABLE assignments ADD COLUMN {col} INTEGER NOT NULL DEFAULT 1")
+    # giám sát chống gian lận khi làm bài online: proctor 1 = ghi nhận rời trang / chuyển tab / chụp màn hình…; proctor_max > 0 = tự nộp bài khi đủ số lần
+    if "proctor" not in cols:
+        con.execute("ALTER TABLE assignments ADD COLUMN proctor INTEGER NOT NULL DEFAULT 1")
+    if "proctor_max" not in cols:
+        con.execute("ALTER TABLE assignments ADD COLUMN proctor_max INTEGER NOT NULL DEFAULT 0")
+    if "proctor" not in [r[1] for r in con.execute("PRAGMA table_info(submissions)").fetchall()]:
+        con.execute("ALTER TABLE submissions ADD COLUMN proctor TEXT")   # JSON: số lần theo loại + nhật ký sự kiện của bài làm
     # số lần vi phạm trong buổi học (mất trật tự / dùng điện thoại / ăn quà vặt) và mức phạt mỗi lần
     acols = [r[1] for r in con.execute("PRAGMA table_info(attendance)").fetchall()]
     for col in ("noisy", "phone", "snack"):
