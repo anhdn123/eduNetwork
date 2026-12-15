@@ -3127,6 +3127,7 @@ async function libForm(opts) {
       <label class="lb-field" style="flex:1;min-width:190px"><span>MỞ LÚC (TRỐNG = MỞ NGAY)</span><input id="lf-o" type="datetime-local" value="${libLocal(it.open_at)}"></label>
       <label class="lb-field" style="flex:1;min-width:190px"><span>ĐÓNG LÚC (TRỐNG = KHÔNG ĐÓNG)</span><input id="lf-c" type="datetime-local" value="${libLocal(it.close_at)}"></label></div>
     <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0 10px"><input type="checkbox" id="lf-a" ${it.show_answers === 0 || it.show_answers === false ? '' : 'checked'} style="margin-top:3px"><span>Cho xem đáp án & lời giải sau khi nộp</span></label>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0 10px"><input type="checkbox" id="lf-lb" ${it.leaderboard === 0 || it.leaderboard === false ? '' : 'checked'} style="margin-top:3px"><span>Hiện bảng xếp hạng cho học sinh (họ tên, lớp, điểm)</span></label>
     <div style="font-size:12px;font-weight:700;margin-bottom:4px">LỚP ĐƯỢC XEM ĐỀ NÀY</div>
     <div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-bottom:10px">${classes.map(k => `<label style="display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0"><input type="checkbox" data-lc="${k.id}" ${sel.has(k.id) ? 'checked' : ''}> ${esc(k.name)} <small style="color:#667085">· ${k.students} học sinh</small></label>`).join('')}</div>
     <div class="lb-note">Học sinh của các lớp đã chọn thấy đề ở tab <b>Kho đề</b>, làm bao nhiêu lần cũng được; lượt làm không được cộng điểm thưởng.</div>
@@ -3138,7 +3139,7 @@ async function libForm(opts) {
     const ep = id => { const v = $(id, m.b).value; return v ? Math.floor(new Date(v).getTime() / 1000) : null; };
     const open_at = ep('#lf-o'), close_at = ep('#lf-c');
     if (open_at && close_at && close_at <= open_at) return toast('Giờ đóng phải sau giờ mở');
-    const payload = {title, grade: $('#lf-g', m.b).value, section: $('#lf-s', m.b).value.trim(), duration_min: Math.max(0, Math.min(300, Math.floor(+$('#lf-d', m.b).value) || 0)), open_at, close_at, show_answers: $('#lf-a', m.b).checked, class_ids};
+    const payload = {title, grade: $('#lf-g', m.b).value, section: $('#lf-s', m.b).value.trim(), duration_min: Math.max(0, Math.min(300, Math.floor(+$('#lf-d', m.b).value) || 0)), open_at, close_at, show_answers: $('#lf-a', m.b).checked, leaderboard: $('#lf-lb', m.b).checked, class_ids};
     const btn = $('#lf-go', m.b); btn.disabled = true;
     try { await opts.save(payload); m.close(); } catch (e) { btn.disabled = false; toast(e.message); }
   };

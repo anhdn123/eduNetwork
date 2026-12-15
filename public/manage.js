@@ -754,7 +754,7 @@ async function drawLibrary() {
   view.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><h2 style="margin:0;font-size:18px">📚 Kho đề</h2><div class="lb-row"><button class="btn btn-blue sm" id="lib-add">＋ Thêm từ đề đã giao</button><a class="btn btn-outline sm" href="teacher-builder.html">Tạo đề mới</a></div></div>
     <p style="font-size:12px;color:#667085;margin:0 0 10px">Đề cố định thầy cô đưa vào kho cho lớp tự làm, bao nhiêu lần cũng được. Lượt làm không được cộng điểm thưởng. Muốn thêm đề vừa soạn: ở trang tạo đề bấm <b>📚 Đưa vào kho đề…</b>.</p>
     ${list.length ? `<div style="overflow:auto"><table class="tbl" style="min-width:820px"><tr><th>Tên đề · nhóm</th><th>Khối</th><th>Số câu · thời gian</th><th>Lớp</th><th>Mở / đóng</th><th>Lượt làm</th><th></th></tr>
-    ${list.map(x => `<tr data-l="${x.id}" style="${x.hidden ? 'opacity:.6' : ''}"><td><b>${esc(x.title)}</b>${x.hidden ? ' <span class="pill">Đang ẩn</span>' : ''}<br><small style="color:#667085">${esc(x.section || 'Đề luyện tập')}${x.show_answers ? '' : ' · không xem đáp án'}</small></td>
+    ${list.map(x => `<tr data-l="${x.id}" style="${x.hidden ? 'opacity:.6' : ''}"><td><b>${esc(x.title)}</b>${x.hidden ? ' <span class="pill">Đang ẩn</span>' : ''}<br><small style="color:#667085">${esc(x.section || 'Đề luyện tập')}${x.show_answers ? '' : ' · không xem đáp án'}${x.leaderboard ? '' : ' · không xếp hạng'}</small></td>
       <td>${x.grade ? esc(x.grade) : '—'}</td><td>${x.n_questions} câu${x.n_variations > 1 ? ` · ${x.n_variations} mã đề` : ''}<br><small style="color:#667085">${x.duration_min ? x.duration_min + ' phút' : 'Không giới hạn'}</small></td>
       <td>${(x.classes || []).map(k => esc(k.name)).join(', ') || '—'}</td><td style="font-size:12px">${libTime(x.open_at, x.close_at)}</td>
       <td>${x.attempts} lượt<br><small style="color:#667085">${x.students} học sinh</small></td>
@@ -791,10 +791,10 @@ async function viewPracticeOf(sid, pid) {
 async function libraryResults(x) {
   const R = await api.get(`/api/library/${x.id}/results`), rows = R.rows || [];
   const m = modal(`<h2>Kết quả · ${esc(R.title || x.title)}</h2><p style="font-size:12px;color:#667085;margin:0 0 8px">${rows.filter(r => r.attempts).length}/${rows.length} học sinh đã làm · bấm số lần để xem bài gần nhất</p>
-    <div style="max-height:56vh;overflow:auto">${rows.length ? `<table class="tbl"><tr><th>Học sinh</th><th>Lớp</th><th>Số lần</th><th>Cao nhất</th><th>Gần nhất</th><th>Lần cuối</th></tr>
-    ${rows.map((r, i) => `<tr><td><b>${esc(r.name)}</b><br><small style="color:#667085">${esc(r.username || '')}</small></td><td>${esc(r.class_name || '')}</td>
+    <div style="max-height:56vh;overflow:auto">${rows.length ? `<table class="tbl"><tr><th>Hạng</th><th>Học sinh</th><th>Lớp</th><th>Số lần</th><th>Cao nhất</th><th>Thời gian</th><th>Gần nhất</th><th>Lần cuối</th></tr>
+    ${rows.map((r, i) => `<tr><td>${r.rank != null ? '<b>' + r.rank + '</b>' : '—'}</td><td><b>${esc(r.name)}</b><br><small style="color:#667085">${esc(r.username || '')}</small></td><td>${esc(r.class_name || '')}</td>
       <td>${r.attempts && (r.practice_ids || []).length ? `<button class="btn btn-outline sm" data-v="${i}" title="Xem bài làm gần nhất">${r.attempts}</button>` : '<span style="color:#98a2b3">0</span>'}</td>
-      <td>${r.attempts ? '<b>' + fmtScore(r.best10) + '</b>' : '—'}</td><td>${r.attempts ? fmtScore(r.last10) : '—'}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('')}</table>` : '<div class="empty">Chưa gắn lớp nào có học sinh.</div>'}</div>`, true);
+      <td>${r.attempts ? '<b>' + fmtScore(r.best10) + '</b>' : '—'}</td><td>${r.best_spent_sec != null ? String(Math.floor(r.best_spent_sec / 60)).padStart(2, '0') + ':' + String(r.best_spent_sec % 60).padStart(2, '0') : '—'}</td><td>${r.attempts ? fmtScore(r.last10) : '—'}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('')}</table>` : '<div class="empty">Chưa gắn lớp nào có học sinh.</div>'}</div>`, true);
   $$('[data-v]', m.b).forEach(b => b.onclick = () => { const r = rows[+b.dataset.v]; viewPracticeOf(r.student_id, r.practice_ids[0]).catch(fail); });
 }
 function editAssignment(a) {

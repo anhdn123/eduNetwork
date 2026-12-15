@@ -2010,8 +2010,8 @@ def r_practice_submit(c):
     c.con.execute("UPDATE practice SET answers=?, score=?, max_score=?, details=?, submitted_at=? WHERE id=?",
                   (json.dumps(answers, ensure_ascii=False), sc, mx, json.dumps(details, ensure_ascii=False), now, p["id"]))
     lib = lib_hides_answers(c.con, p)
-    if p["lib_id"]:
-        bonus = None   # lượt làm kho đề không cộng điểm thưởng (tránh làm đi làm lại một đề để lấy điểm)
+    if p["lib_id"] or p["no_bonus"]:
+        bonus = None   # kho đề và "làm lại câu sai" không cộng điểm thưởng (tránh làm đi làm lại để lấy điểm)
     else:
         bonus = award_bonus(c.con, c.user, p["id"], qs, details, now)
     if lib:
@@ -2126,6 +2126,197 @@ def practice_stats(con, student_id):
     return {"n": r["n"], "avg": round(r["a"], 2) if r["a"] is not None else None}
 
 
+# ---------- lịch sử làm bài & sổ câu sai của học sinh ----------
+MISTAKE_SOURCES = ("assign", "practice", "library")
+MISTAKES_MAX, HISTORY_RECENT, RETRY_MAX = 300, 200, 40
+LIB_NOTE = "Giáo viên không cho xem đáp án chi tiết của đề này."
+
+
+def mistake_qkey(q, source, rid, i) -> str:
+    """Khóa câu hỏi: mã câu (ngân hàng / import) nếu có, không thì `<nguồn>:<mã bản ghi>:<chỉ số câu>`."""
+    qid = q.get("id")
+    if isinstance(qid, (str, int)) and not isinstance(qid, bool) and str(qid):
+        return str(qid)[:200]
+    return f"{source}:{rid}:{i}"
+
+
+def scan_student_work(con, sid) -> dict:
+    """Gom một lần toàn bộ bài đã nộp của học sinh (bài giao, tự luyện, kho đề): danh sách bài, số liệu từng câu, sổ câu sai đã gộp theo `qkey`.
+    Chỉ đọc `exams.variations` một lần cho mỗi đề; câu hỏi đầy đủ chỉ nạp khi bài có câu sai."""
+    now = db.now()
+    works, mistakes = [], {}
+    stats = {"questions": 0, "correct": 0, "by_type": {t: {"done": 0, "correct": 0} for t in PRACTICE_TYPES}}
+    exams = {}
+
+    def exam_vars(eid):
+        if eid not in exams:
+            r = con.execute("SELECT variations FROM exams WHERE id=?", (eid,)).fetchone()
+            try:
+                exams[eid] = json.loads(r["variations"]) if r else []
+            except ValueError:
+                exams[eid] = []
+        return exams[eid]
+
+    def scan(source, rid, title, at, score, mx, ref, details, get_qs, reveal, note, default_topic):
+        total = wrong = 0
+        qs = None
+        for i, d in enumerate(details):
+            sc = d.get("score") if isinstance(d, dict) else None
+            if isinstance(sc, bool) or not isinstance(sc, (int, float)):
+                continue   # tự luận / chưa chấm tự động
+            total += 1
+            ok = sc >= 1 - 1e-9
+            stats["questions"] += 1
+            tt = stats["by_type"].get(d.get("t"))
+            if tt is not None:
+                tt["done"] += 1
+            if ok:
+                stats["correct"] += 1
+                if tt is not None:
+                    tt["correct"] += 1
+                continue
+            if sc < 0:
+                continue
+            wrong += 1
+            if qs is None:
+                qs = get_qs()
+            if i >= len(qs) or not isinstance(qs[i], dict):
+                continue
+            q = qs[i]
+            key = mistake_qkey(q, source, rid, i)
+            m = mistakes.get(key)
+            if m is not None:
+                m["wrong_count"] += 1
+                if at < m["at"]:
+                    continue   # lần sai cũ hơn: chỉ cộng số lần
+            cnt = m["wrong_count"] if m else 1
+            typ = grading.practice_type(q)
+            topic = q.get("topic") if isinstance(q.get("topic"), str) else ""
+            item = {"qkey": key, "source": source, "title": title, "at": at, "wrong_count": cnt, "type": typ, "topic": topic or default_topic or "",
+                    "reveal": reveal, "question": grading.sanitize_question(q), "given": d.get("given"), "score": sc,
+                    "can_retry": bool(reveal and typ in PRACTICE_TYPES), "_q": q}
+            if reveal:
+                item["key"], item["sol"] = q.get("ans"), q.get("sol", "")
+                if q.get("solImg"):
+                    item["solImg"] = q["solImg"]
+                if q.get("solBad"):
+                    item["solBad"] = True
+            else:
+                item["reveal_note"] = note
+            mistakes[key] = item
+        works.append({"source": source, "title": title, "at": at, "score10": score10(score, mx), "n_total": total, "n_wrong": wrong,
+                      "ref": ref, "_id": rid})
+
+    rows = con.execute("SELECT s.id, s.assignment_id, s.variation, s.score, s.max_score, s.details, s.submitted_at, a.exam_id, a.title, a.show_result, a.closed, a.due_at "
+                       "FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE s.student_id=? AND s.submitted_at IS NOT NULL", (sid,)).fetchall()
+    for s in rows:
+        def get_qs(s=s):
+            vs = exam_vars(s["exam_id"])
+            return vs[s["variation"]]["questions"] if 0 <= s["variation"] < len(vs) else []
+        rev = can_reveal(s, now)
+        scan("assign", s["id"], s["title"], s["submitted_at"], s["score"], s["max_score"],
+             {"assignment_id": s["assignment_id"], "submission_id": s["id"]}, _json_list(s["details"]), get_qs,
+             rev, "" if rev else reveal_note(s), "")
+    rows = con.execute("SELECT p.id, p.title, p.topics, p.score, p.max_score, p.details, p.submitted_at, p.lib_id, l.id lid, l.show_answers "
+                       "FROM practice p LEFT JOIN library l ON l.id=p.lib_id WHERE p.student_id=? AND p.submitted_at IS NOT NULL", (sid,)).fetchall()
+    for p in rows:
+        def get_qs(p=p):
+            r = con.execute("SELECT questions FROM practice WHERE id=?", (p["id"],)).fetchone()
+            return _json_list(r["questions"]) if r else []
+        hide = bool(p["lib_id"]) and p["lid"] is not None and not p["show_answers"]   # mục kho đề đã xóa thì hiện đáp án
+        topics = _json_list(p["topics"])
+        scan("library" if p["lib_id"] else "practice", p["id"], p["title"], p["submitted_at"], p["score"], p["max_score"], {"practice_id": p["id"]},
+             _json_list(p["details"]), get_qs, not hide, LIB_NOTE if hide else "",
+             (topics[0] if len(topics) == 1 and isinstance(topics[0], str) and not p["lib_id"] else ""))
+    marked = {r["qkey"] for r in con.execute("SELECT qkey FROM mistake_marks WHERE student_id=?", (sid,)).fetchall()}
+    items = sorted(mistakes.values(), key=lambda m: -m["at"])
+    for m in items:
+        m["_resolved"] = m["qkey"] in marked
+    works.sort(key=lambda w: (-w["at"], -w["_id"]))
+    return {"works": works, "stats": stats, "mistakes": items}
+
+
+def _json_list(v) -> list:
+    try:
+        r = json.loads(v or "[]")
+    except ValueError:
+        return []
+    return r if isinstance(r, list) else []
+
+
+def collect_mistakes(con, student_id) -> list:
+    """Sổ câu sai của học sinh (mới sai nhất trước), mỗi `qkey` một mục; mục có `_q` (câu đầy đủ) và `_resolved` dùng nội bộ."""
+    return scan_student_work(con, student_id)["mistakes"]
+
+
+def public_mistake(m) -> dict:
+    return {k: v for k, v in m.items() if not k.startswith("_")}
+
+
+@route("GET", "/api/me/history", ("student",))
+def r_me_history(c):
+    w = scan_student_work(c.con, c.user["id"])
+    st, works = w["stats"], w["works"]
+    vals = [x["score10"] for x in works if x["score10"] is not None]
+    open_n = sum(1 for m in w["mistakes"] if not m["_resolved"])
+    return {"summary": {"works": len(works), "avg10": round(sum(vals) / len(vals), 2) if vals else None,
+                        "questions": st["questions"], "correct": st["correct"],
+                        "correct_rate": round(st["correct"] * 100 / st["questions"], 1) if st["questions"] else None,
+                        "mistakes_open": open_n, "mistakes_resolved": len(w["mistakes"]) - open_n, "by_type": st["by_type"]},
+            "recent": [{k: v for k, v in x.items() if k != "_id"} for x in works[:HISTORY_RECENT]]}
+
+
+@route("GET", "/api/me/mistakes", ("student",))
+def r_me_mistakes(c):
+    src, typ, res = c.query.get("source") or "", c.query.get("type") or "", c.query.get("resolved") or "0"
+    if src and src not in MISTAKE_SOURCES:
+        raise ApiError(400, "Nguồn không hợp lệ")
+    if typ and typ not in PRACTICE_TYPES:
+        raise ApiError(400, "Dạng câu không hợp lệ")
+    if res not in ("0", "1"):
+        raise ApiError(400, "Tham số “resolved” chỉ nhận 0 hoặc 1")
+    base = [m for m in collect_mistakes(c.con, c.user["id"]) if m["_resolved"] == (res == "1")]
+    items = [m for m in base if (not src or m["source"] == src) and (not typ or m["type"] == typ)]
+    return {"items": [public_mistake(m) for m in items[:MISTAKES_MAX]],
+            "types": [t for t in PRACTICE_TYPES if any(m["type"] == t for m in base)],
+            "sources": [s for s in MISTAKE_SOURCES if any(m["source"] == s for m in base)]}
+
+
+@route("POST", "/api/me/mistakes/resolve", ("student",))
+def r_me_mistake_resolve(c):
+    qkey = need_str(c.body, "qkey", 200)
+    flag = c.body.get("resolved")
+    if not isinstance(flag, bool):
+        raise ApiError(400, "Trường “resolved” phải là true hoặc false")
+    if qkey not in {m["qkey"] for m in collect_mistakes(c.con, c.user["id"])}:
+        raise ApiError(404, "Không tìm thấy câu này trong sổ câu sai của bạn")
+    if flag:
+        c.con.execute("INSERT OR REPLACE INTO mistake_marks(student_id,qkey,resolved_at) VALUES(?,?,?)", (c.user["id"], qkey, db.now()))
+    else:
+        c.con.execute("DELETE FROM mistake_marks WHERE student_id=? AND qkey=?", (c.user["id"], qkey))
+    return {"ok": True, "qkey": qkey, "resolved": flag}
+
+
+@route("POST", "/api/me/mistakes/practice", ("student",))
+def r_me_mistakes_practice(c):
+    keys = c.body.get("qkeys")
+    if not isinstance(keys, list) or not 1 <= len(keys) <= RETRY_MAX or not all(isinstance(k, str) and 0 < len(k) <= 200 for k in keys):
+        raise ApiError(400, f"Hãy chọn từ 1 đến {RETRY_MAX} câu để làm lại")
+    by = {m["qkey"]: m for m in collect_mistakes(c.con, c.user["id"])}
+    picked = [by[k] for k in dict.fromkeys(keys) if k in by and by[k]["can_retry"]]   # câu chưa được xem đáp án bị bỏ qua (chấm sẽ làm lộ đáp án)
+    if not picked:
+        raise ApiError(400, "Không có câu nào được phép làm lại (có thể giáo viên chưa cho xem đáp án của các câu đã chọn)")
+    qs = [shuffle_options(m["_q"]) for m in picked]
+    dur = sum(grading.PRACTICE_MINUTES[grading.practice_type(q)] for q in qs)
+    title = "Làm lại câu sai"
+    cur = c.con.execute("INSERT INTO practice(student_id,title,topics,questions,duration_min,started_at,scheme,no_bonus) VALUES(?,?,?,?,?,?,1,1)",
+                        (c.user["id"], title, "[]", json.dumps(qs, ensure_ascii=False), dur, db.now()))
+    mx = round(sum(grading.PRACTICE_POINTS[grading.practice_type(q)] for q in qs), 2)
+    note = f"Đã bỏ qua {len(set(keys)) - len(picked)} câu không được phép làm lại." if len(set(keys)) > len(picked) else ""
+    return {"id": cur.lastrowid, "title": title, "code": "Làm lại câu sai", "duration_min": dur, "remaining": dur * 60,
+            "max_points": mx, "questions": [grading.sanitize_question(q) for q in qs], "note": note}
+
+
 # ---------- kho đề: đề cố định giáo viên mở cho lớp tự luyện (lượt làm lưu trong bảng practice với lib_id) ----------
 def need_ts(body, key):
     """Mốc thời gian (epoch giây); thiếu / rỗng / 0 / null = không hẹn."""
@@ -2191,7 +2382,7 @@ def r_library_list(c):
         st = con.execute("SELECT COUNT(*) n, COUNT(DISTINCT student_id) s FROM practice WHERE lib_id=? AND submitted_at IS NOT NULL", (l["id"],)).fetchone()
         nq, nv = lib_counts(l["variations"])
         out.append({"id": l["id"], "title": l["title"], "grade": l["grade"], "section": l["section"], "duration_min": l["duration_min"],
-                    "open_at": l["open_at"], "close_at": l["close_at"], "show_answers": l["show_answers"], "hidden": l["hidden"],
+                    "open_at": l["open_at"], "close_at": l["close_at"], "show_answers": l["show_answers"], "leaderboard": l["leaderboard"], "hidden": l["hidden"],
                     "n_questions": nq, "n_variations": nv, "class_ids": [k["id"] for k in cls], "classes": [{"id": k["id"], "name": k["name"]} for k in cls],
                     "attempts": st["n"], "students": st["s"], "created_at": l["created_at"]})
     return {"items": out}
@@ -2236,8 +2427,9 @@ def r_library_new(c):
         eid = con.execute("INSERT INTO exams(owner_id,title,subject,grade,topic,variations,created_at) VALUES(?,?,?,?,?,?,?)",
                           (c.user["id"], title, str(ex.get("subject") or "")[:60], str(ex.get("grade") or "")[:4], str(ex.get("topic") or "")[:200],
                            json.dumps(vs, ensure_ascii=False), db.now())).lastrowid
-    lid = con.execute("INSERT INTO library(owner_id,exam_id,title,grade,section,duration_min,open_at,close_at,show_answers,hidden,created_at) VALUES(?,?,?,?,?,?,?,?,?,0,?)",
-                      (c.user["id"], eid, title, grade, section, dur, open_at, close_at, show, db.now())).lastrowid
+    lb = 0 if b.get("leaderboard") in (False, 0) and b.get("leaderboard") is not None else 1
+    lid = con.execute("INSERT INTO library(owner_id,exam_id,title,grade,section,duration_min,open_at,close_at,show_answers,leaderboard,hidden,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,0,?)",
+                      (c.user["id"], eid, title, grade, section, dur, open_at, close_at, show, lb, db.now())).lastrowid
     lib_set_classes(con, lid, ids)
     audit(con, c.user["id"], "library_new", f"{title} → {len(ids)} lớp")
     return {"id": lid}
@@ -2258,7 +2450,7 @@ def r_library_patch(c):
     for k in ("open_at", "close_at"):
         if k in b:
             sets[k] = need_ts(b, k)
-    for k in ("show_answers", "hidden"):
+    for k in ("show_answers", "hidden", "leaderboard"):
         if k in b:
             if not isinstance(b[k], (bool, int)) or b[k] not in (0, 1):
                 raise ApiError(400, f"Trường “{k}” không hợp lệ")
@@ -2293,15 +2485,67 @@ def r_library_results(c):
     by = {}
     for p in con.execute("SELECT id, student_id, score, max_score, submitted_at FROM practice WHERE lib_id=? AND submitted_at IS NOT NULL ORDER BY id DESC", (l["id"],)).fetchall():
         by.setdefault(p["student_id"], []).append(p)
+    rk = {x["student_id"]: x for x in lib_ranking(con, l)}
     rows = []
     for s in studs:
         ps = by.get(s["id"], [])
         sc = [score10(p["score"], p["max_score"]) for p in ps]
         sc = [x for x in sc if x is not None]
+        x = rk.get(s["id"])
         rows.append({"student_id": s["id"], "name": s["name"], "username": s["username"], "class_name": s["cname"], "attempts": len(ps),
                      "best10": max(sc) if sc else None, "last10": score10(ps[0]["score"], ps[0]["max_score"]) if ps else None,
-                     "last_at": ps[0]["submitted_at"] if ps else None, "practice_ids": [p["id"] for p in ps]})
+                     "last_at": ps[0]["submitted_at"] if ps else None, "practice_ids": [p["id"] for p in ps],
+                     "rank": x["rank"] if x else None, "best_spent_sec": x["spent_sec"] if x else None})
+    rows.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0, r["class_name"], r["name"]))
     return {"title": l["title"], "rows": rows}
+
+
+def lib_ranking(con, l):
+    """Xếp hạng học sinh đang hoạt động của các lớp gắn với đề: mỗi em lấy lượt điểm cao nhất (bằng điểm thì lượt nhanh nhất).
+    Điểm giảm dần, thời gian tăng dần, rồi giờ nộp tăng dần; hạng kiểu thi đấu (1, 2, 2, 4)."""
+    studs = con.execute("SELECT u.id, u.name, k.name cname FROM users u JOIN classes k ON k.id=u.class_id "
+                        "WHERE u.role='student' AND u.active=1 AND u.class_id IN (SELECT class_id FROM library_classes WHERE lib_id=?)",
+                        (l["id"],)).fetchall()
+    info = {s["id"]: s for s in studs}
+    best = {}
+    n = {}
+    for p in con.execute("SELECT id, student_id, score, max_score, started_at, submitted_at FROM practice "
+                         "WHERE lib_id=? AND submitted_at IS NOT NULL", (l["id"],)).fetchall():
+        if p["student_id"] not in info:
+            continue
+        n[p["student_id"]] = n.get(p["student_id"], 0) + 1
+        s10 = score10(p["score"], p["max_score"])
+        if s10 is None:
+            continue
+        spent = max(0, p["submitted_at"] - (p["started_at"] or p["submitted_at"]))
+        key = (-s10, spent, p["submitted_at"])
+        if p["student_id"] not in best or key < best[p["student_id"]][0]:
+            best[p["student_id"]] = (key, s10, spent, p["id"])
+    order = sorted(best.items(), key=lambda kv: (kv[1][0], info[kv[0]]["cname"], info[kv[0]]["name"]))
+    out, prev, rank = [], None, 0
+    for i, (sid, (key, s10, spent, pid)) in enumerate(order):
+        if prev != (key[0], key[1]):
+            rank = i + 1
+            prev = (key[0], key[1])
+        out.append({"student_id": sid, "name": info[sid]["name"], "class_name": info[sid]["cname"], "best10": s10,
+                    "spent_sec": spent, "attempts": n.get(sid, 0), "rank": rank, "practice_id": pid})
+    return out
+
+
+_LB_KEY = secrets.token_bytes(32)   # khóa ngẫu nhiên theo lần chạy máy chủ; khóa xem bài đổi sau khi khởi động lại
+
+
+def lb_key(lid, pid):
+    """Mã không đoán được cho lượt tốt nhất trên bảng xếp hạng (không lộ id học sinh / id lượt làm thật)."""
+    return hmac.new(_LB_KEY, f"{lid}:{pid}".encode(), "sha256").hexdigest()[:24]
+
+
+def lb_can_view(con, l, student_id):
+    """Được xem bài của bạn khi bảng bật, đề cho xem đáp án và chính mình đã nộp ít nhất một lượt."""
+    if not l["leaderboard"] or not l["show_answers"]:
+        return False
+    return con.execute("SELECT 1 FROM practice WHERE lib_id=? AND student_id=? AND submitted_at IS NOT NULL LIMIT 1",
+                       (l["id"], student_id)).fetchone() is not None
 
 
 def lib_status(l, now):
@@ -2334,10 +2578,53 @@ def r_library_my(c):
         sc = [x for x in (score10(p["score"], p["max_score"]) for p in ps) if x is not None]
         if l["grade"]:
             grades.add(l["grade"])
+        lb = bool(l["leaderboard"])
+        my_rank, ranked = None, 0
+        if lb:
+            rk = lib_ranking(c.con, l)
+            ranked = len(rk)
+            my_rank = next((x["rank"] for x in rk if x["student_id"] == c.user["id"]), None)
         items.append({"id": l["id"], "title": l["title"], "grade": l["grade"], "section": l["section"], "n_questions": lib_counts(l["variations"])[0],
                       "duration_min": l["duration_min"], "status": lib_status(l, now), "open_at": l["open_at"], "close_at": l["close_at"],
-                      "attempts": len(ps), "best10": max(sc) if sc else None, "last_id": ps[0]["id"] if ps else None})
+                      "attempts": len(ps), "best10": max(sc) if sc else None, "last_id": ps[0]["id"] if ps else None,
+                      "leaderboard": lb, "my_rank": my_rank, "ranked": ranked, "can_view": lb and bool(l["show_answers"])})
     return {"grades": sorted(grades, key=int), "items": items}
+
+
+@route("GET", r"/api/library/(\d+)/leaderboard", ("student",))
+def r_library_leaderboard(c):
+    l = my_lib(c, int(c.p[0]))
+    if not l["leaderboard"]:
+        return {"title": l["title"], "enabled": False}
+    rk = lib_ranking(c.con, l)
+
+    can = l["show_answers"] and True or False
+    done = lb_can_view(c.con, l, c.user["id"])
+
+    def pub(x):   # chỉ họ tên và lớp; không lộ username hay mã học sinh
+        d = {"rank": x["rank"], "name": x["name"], "class_name": x["class_name"], "best10": x["best10"],
+             "spent_sec": x["spent_sec"], "attempts": x["attempts"], "me": x["student_id"] == c.user["id"]}
+        if done:
+            d["key"] = lb_key(l["id"], x["practice_id"])
+        return d
+    rows = [pub(x) for x in rk[:50]]
+    me = next((pub(x) for x in rk[50:] if x["student_id"] == c.user["id"]), None)
+    return {"title": l["title"], "enabled": True, "ranked": len(rk), "rows": rows, "me": me,
+            "can_view": bool(can), "viewable": done}
+
+
+@route("GET", r"/api/library/(\d+)/leaderboard/([0-9a-f]{24})", ("student",))
+def r_library_leaderboard_view(c):
+    l = my_lib(c, int(c.p[0]))
+    if not l["leaderboard"] or not l["show_answers"]:
+        raise ApiError(403, "Đề này không cho xem bài của bạn khác")
+    if not lb_can_view(c.con, l, c.user["id"]):
+        raise ApiError(403, "Hãy làm đề này ít nhất một lần để xem bài của bạn khác")
+    x = next((x for x in lib_ranking(c.con, l) if hmac.compare_digest(lb_key(l["id"], x["practice_id"]), c.p[1])), None)
+    if not x:
+        raise ApiError(404, "Không tìm thấy bài làm")
+    p = c.con.execute("SELECT * FROM practice WHERE id=?", (x["practice_id"],)).fetchone()
+    return {**practice_review(p, con=c.con), "name": x["name"], "class_name": x["class_name"]}
 
 
 @route("POST", r"/api/library/(\d+)/start", ("student",))

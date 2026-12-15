@@ -201,10 +201,17 @@ CREATE TABLE IF NOT EXISTS library(            -- kho đề: đề cố định 
   duration_min INTEGER NOT NULL DEFAULT 0,
   open_at INTEGER, close_at INTEGER,
   show_answers INTEGER NOT NULL DEFAULT 1,
+  leaderboard INTEGER NOT NULL DEFAULT 1,
   hidden INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS library_classes(lib_id INTEGER NOT NULL, class_id INTEGER NOT NULL, PRIMARY KEY(lib_id, class_id));
+CREATE TABLE IF NOT EXISTS mistake_marks(      -- học sinh đánh dấu "đã hiểu" một câu trong sổ câu sai
+  student_id INTEGER NOT NULL,
+  qkey TEXT NOT NULL,
+  resolved_at INTEGER NOT NULL,
+  PRIMARY KEY(student_id, qkey)
+);
 CREATE TABLE IF NOT EXISTS bonus_config(
   class_id INTEGER PRIMARY KEY,
   mcq INTEGER NOT NULL DEFAULT 10,
@@ -378,6 +385,8 @@ def init():
     for col in ("noisy", "phone", "snack"):
         if col not in acols:
             con.execute(f"ALTER TABLE attendance ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+    if "leaderboard" not in [r[1] for r in con.execute("PRAGMA table_info(library)").fetchall()]:
+        con.execute("ALTER TABLE library ADD COLUMN leaderboard INTEGER NOT NULL DEFAULT 1")   # bảng xếp hạng của đề trong kho
     if "discipline_fee" not in [r[1] for r in con.execute("PRAGMA table_info(att_rules)").fetchall()]:
         con.execute("ALTER TABLE att_rules ADD COLUMN discipline_fee INTEGER NOT NULL DEFAULT 5000")
     # quy tắc phạt bài được giao quá hạn không làm (mặc định trừ 5.000 điểm mỗi bài)
@@ -390,6 +399,11 @@ def init():
     if "lib_id" not in [r[1] for r in con.execute("PRAGMA table_info(practice)").fetchall()]:
         con.execute("ALTER TABLE practice ADD COLUMN lib_id INTEGER")
     con.execute("CREATE INDEX IF NOT EXISTS idx_practice_lib ON practice(lib_id)")
+    # lượt "làm lại câu sai" không cộng điểm thưởng (no_bonus=1)
+    if "no_bonus" not in [r[1] for r in con.execute("PRAGMA table_info(practice)").fetchall()]:
+        con.execute("ALTER TABLE practice ADD COLUMN no_bonus INTEGER NOT NULL DEFAULT 0")
+    # sổ câu sai: học sinh đánh dấu "đã hiểu" một câu
+    con.execute("CREATE TABLE IF NOT EXISTS mistake_marks(student_id INTEGER NOT NULL, qkey TEXT NOT NULL, resolved_at INTEGER NOT NULL, PRIMARY KEY(student_id, qkey))")
     # ma trận số câu theo dạng × mức độ: mặc định của lớp và riêng từng học sinh (JSON, NULL = chưa đặt)
     for tbl in ("classes", "users"):
         if "level_matrix" not in [r[1] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()]:

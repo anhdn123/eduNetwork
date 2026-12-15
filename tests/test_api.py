@@ -2585,5 +2585,307 @@ class ApiTest(unittest.TestCase):
         self.assertIn(d["id"], [x["id"] for x in s1.get("/api/practice")[1]["sessions"]])
         self.assertEqual(db.connect().execute("SELECT COUNT(*) n FROM library_classes WHERE lib_id=?", (lid,)).fetchone()["n"], 0)
 
+    def test_zz_library_rank(self):
+        """Kho đề: bảng xếp hạng (điểm cao nhất, thời gian ngắn nhất, đồng hạng), xem bài bạn, quyền và không lộ định danh."""
+        lan = self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        c1 = lan.post("/api/classes", {"name": "RK1", "grade": "9"})[1]["id"]
+        c2 = lan.post("/api/classes", {"name": "RK2", "grade": "9"})[1]["id"]
+        acc = lan.post("/api/students/bulk", {"class_id": c1, "rows": ["Rk An", "Rk Binh", "Rk Chi", "Rk Dung"]})[1]["accounts"]
+        ao = lan.post("/api/students/bulk", {"class_id": c2, "rows": ["Rk Khac"]})[1]["accounts"][0]
+        sA, sB, sC, sD, other = (self.C() for _ in range(5))
+        for s, a in zip((sA, sB, sC, sD, other), acc + [ao]):
+            s.post("/api/login", {"username": a["username"], "password": a["password"]})
+        qs = [{**q, "id": f"rk{i}"} for i, q in enumerate([mcq(1, 1), mcq(2, 2)])]
+        body = {"title": "Đề xếp hạng", "grade": "9", "section": "Xếp hạng", "duration_min": 0, "class_ids": [c1],
+                "exam": {"variations": [{"code": "M1", "questions": qs}], "subject": "Toán", "grade": "9"}}
+        lid = lan.post("/api/library", body)[1]["id"]
+        self.assertEqual({x["id"]: x["leaderboard"] for x in lan.get("/api/library")[1]["items"]}[lid], 1)
+        # chưa ai nộp: bảng trống; người chưa nộp không xem được bài bạn
+        st, lb = sA.get(f"/api/library/{lid}/leaderboard")
+        self.assertEqual((st, lb["enabled"], lb["ranked"], lb["rows"], lb["me"]), (200, True, 0, [], None))
+        m = {x["id"]: x for x in sA.get("/api/library/my")[1]["items"]}[lid]
+        self.assertEqual((m["leaderboard"], m["my_rank"], m["ranked"], m["can_view"]), (True, None, 0, True))
+        # làm bài: An 10đ, Bình 10đ, Dũng 10đ, Chi 5đ
+        pid = {}
+        for s, name, ans in ((sA, "A", [1, 2]), (sB, "B", [1, 2]), (sD, "D", [1, 2]), (sC, "C", [1, 0])):
+            d = s.post(f"/api/library/{lid}/start")[1]
+            self.assertEqual(s.post(f"/api/practice/{d['id']}/submit", {"answers": ans})[0], 200)
+            pid[name] = d["id"]
+        d = sC.post(f"/api/library/{lid}/start")[1]
+        sC.post(f"/api/practice/{d['id']}/submit", {"answers": [0, 0]})   # lượt kém hơn, không ảnh hưởng hạng
+        con = db.connect()
+        base = 1_900_000_000 - 5000
+        for name, spent, sub in (("A", 100, base), ("D", 100, base + 5), ("B", 200, base + 1), ("C", 50, base + 2)):
+            con.execute("UPDATE practice SET started_at=?, submitted_at=? WHERE id=?", (sub - spent, sub, pid[name]))
+        con.commit()
+        con.close()
+        st, lb = sA.get(f"/api/library/{lid}/leaderboard")
+        self.assertEqual(st, 200, lb)
+        self.assertEqual([(r["name"], r["rank"], r["best10"], r["spent_sec"]) for r in lb["rows"]],
+                         [("Rk An", 1, 10.0, 100), ("Rk Dung", 1, 10.0, 100), ("Rk Binh", 3, 10.0, 200), ("Rk Chi", 4, 5.0, 50)])
+        self.assertEqual((lb["ranked"], lb["me"], lb["can_view"], lb["viewable"]), (4, None, True, True))
+        self.assertEqual([r["me"] for r in lb["rows"]], [True, False, False, False])
+        self.assertEqual({r["attempts"] for r in lb["rows"]}, {1, 2})
+        raw = json.dumps(lb)
+        for a in acc:
+            self.assertNotIn(a["username"], raw)
+        for k in ("username", "student_id", "practice_id", "user_id"):
+            self.assertNotIn(k, raw)
+        m = {x["id"]: x for x in sC.get("/api/library/my")[1]["items"]}[lid]
+        self.assertEqual((m["my_rank"], m["ranked"]), (4, 4))
+        # giáo viên: rank + thời gian, thứ tự theo hạng
+        st, R = lan.get(f"/api/library/{lid}/results")
+        self.assertEqual([(r["name"], r["rank"], r["best_spent_sec"]) for r in R["rows"]],
+                         [("Rk An", 1, 100), ("Rk Dung", 1, 100), ("Rk Binh", 3, 200), ("Rk Chi", 4, 50)])
+        # quyền
+        self.assertEqual(other.get(f"/api/library/{lid}/leaderboard")[0], 403)
+        self.assertEqual(lan.get(f"/api/library/{lid}/leaderboard")[0], 403)
+        # xem bài bạn khác
+        key = lb["rows"][2]["key"]            # Bình
+        st, v = sA.get(f"/api/library/{lid}/leaderboard/{key}")
+        self.assertEqual(st, 200, v)
+        self.assertEqual((v["name"], v["class_name"], v["score10"], v["spent_sec"]), ("Rk Binh", "RK1", 10.0, 200))
+        self.assertEqual(len(v["questions"]), 2)
+        self.assertEqual(v["details"][0]["key"], 1)
+        vr = json.dumps(v)
+        for a in acc:
+            self.assertNotIn(a["username"], vr)
+        for k in ("username", "student_id", "practice_id"):
+            self.assertNotIn(k, vr)
+        self.assertEqual(other.get(f"/api/library/{lid}/leaderboard/{key}")[0], 403)
+        self.assertEqual(sA.get(f"/api/library/{lid}/leaderboard/{'0' * 24}")[0], 404)
+        self.assertEqual(sA.get(f"/api/library/{lid}/leaderboard/abc")[0], 404)
+        # học sinh chưa nộp: thấy bảng nhưng không có key, xem bài bạn bị 403
+        acc2 = lan.post("/api/students/bulk", {"class_id": c1, "rows": ["Rk Moi"]})[1]["accounts"][0]
+        sN = self.C()
+        sN.post("/api/login", {"username": acc2["username"], "password": acc2["password"]})
+        st, lbn = sN.get(f"/api/library/{lid}/leaderboard")
+        self.assertEqual((st, lbn["viewable"]), (200, False))
+        self.assertNotIn("key", json.dumps(lbn))
+        st, e = sN.get(f"/api/library/{lid}/leaderboard/{key}")
+        self.assertEqual(st, 403)
+        self.assertIn("ít nhất một lần", e["error"] if isinstance(e, dict) and "error" in e else json.dumps(e, ensure_ascii=False))
+        # đề ẩn: 403
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"hidden": 1})[0], 200)
+        self.assertEqual(sA.get(f"/api/library/{lid}/leaderboard")[0], 403)
+        self.assertEqual(sA.get(f"/api/library/{lid}/leaderboard/{key}")[0], 403)
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"hidden": 0})[0], 200)
+        self.assertEqual(sA.get(f"/api/library/{lid}/leaderboard")[0], 200)
+        # tắt đáp án: không xem bài bạn
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"show_answers": 0})[0], 200)
+        self.assertEqual(sA.get(f"/api/library/{lid}/leaderboard/{key}")[0], 403)
+        lbx = sA.get(f"/api/library/{lid}/leaderboard")[1]
+        self.assertEqual((lbx["enabled"], lbx["can_view"]), (True, False))
+        self.assertNotIn("key", json.dumps(lbx))
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"show_answers": 1})[0], 200)
+        # tắt bảng xếp hạng
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"leaderboard": False})[0], 200)
+        self.assertEqual(sA.get(f"/api/library/{lid}/leaderboard")[1], {"title": "Đề xếp hạng", "enabled": False})
+        self.assertEqual(sA.get(f"/api/library/{lid}/leaderboard/{key}")[0], 403)
+        m = {x["id"]: x for x in sA.get("/api/library/my")[1]["items"]}[lid]
+        self.assertEqual((m["leaderboard"], m["my_rank"], m["ranked"], m["can_view"]), (False, None, 0, False))
+        self.assertEqual({x["id"]: x["leaderboard"] for x in lan.get("/api/library")[1]["items"]}[lid], 0)
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"leaderboard": 2})[0], 400)
+        lid2 = lan.post("/api/library", {**body, "title": "Đề không xếp hạng", "leaderboard": False})[1]["id"]
+        self.assertEqual({x["id"]: x["leaderboard"] for x in lan.get("/api/library")[1]["items"]}[lid2], 0)
+        # CSDL cũ chưa có cột: nâng cấp chạy lại an toàn
+        con = db.connect()
+        db.init() if hasattr(db, "init") else None
+        self.assertIn("leaderboard", [r[1] for r in con.execute("PRAGMA table_info(library)").fetchall()])
+        con.close()
+    def test_zz_mistakes(self):
+        """Lịch sử làm bài & sổ câu sai: gom 3 nguồn, ẩn đáp án theo nguồn, gộp câu sai lặp, đánh dấu đã hiểu, làm lại không cộng thưởng."""
+        from server import grading
+        lan = self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        cid = lan.post("/api/classes", {"name": "SCS1", "grade": "9"})[1]["id"]
+        accs = lan.post("/api/students/bulk", {"class_id": cid, "rows": ["Sai Một", "Sai Hai"]})[1]["accounts"]
+        s1, s2 = self.C(), self.C()
+        for s, a in zip((s1, s2), accs):
+            s.post("/api/login", {"username": a["username"], "password": a["password"]})
+        sid1 = accs[0]["id"]
+
+        def q(i, ans):
+            return {"id": f"mk{i}", "t": "mcq", "q": f"Câu mk{i}", "opts": ["a", "b", "c", "d"], "ans": ans, "sol": f"giải mk{i}"}
+
+        def assign(title, show, qs):
+            st, r = lan.post("/api/assignments", {"title": title, "class_id": cid, "dist_mode": "alt", "duration_min": 0, "max_attempts": 1, "show_result": show,
+                                                  "exam": {"title": title, "subject": "Toán", "grade": "9", "variations": [{"code": "M1", "questions": qs}]}})
+            self.assertEqual(st, 200, r)
+            return r["id"]
+
+        def lib(title, show, qs):
+            st, r = lan.post("/api/library", {"title": title, "grade": "9", "section": "SCS", "duration_min": 0, "class_ids": [cid], "show_answers": show,
+                                              "exam": {"variations": [{"code": "M1", "questions": qs}], "subject": "Toán", "grade": "9"}})
+            self.assertEqual(st, 200, r)
+            return r["id"]
+
+        # chưa làm gì: rỗng
+        st, h = s1.get("/api/me/history")
+        self.assertEqual((st, h["summary"]["works"], h["summary"]["avg10"], h["summary"]["correct_rate"], h["recent"]), (200, 0, None, None, []))
+        self.assertEqual(s1.get("/api/me/mistakes")[1]["items"], [])
+        self.assertEqual(lan.get("/api/me/history")[0], 403)                                               # chỉ học sinh
+        self.assertEqual(s1.get("/api/me")[0], 200)                                                         # tuyến /api/me vẫn nguyên
+
+        # 1) bài giao: một bài cho xem đáp án, một bài ẩn; câu tự luận không vào sổ
+        ea = {"id": "mke", "t": "essay", "q": "Tự luận"}
+        a1 = assign("SCS giao xem được", 1, [q(1, 1), q(2, 2), ea])
+        a2 = assign("SCS giao ẩn", 0, [q(3, 0)])
+        s1.post(f"/api/assignments/{a1}/start")
+        sub1 = s1.post(f"/api/assignments/{a1}/submit", {"answers": [0, 2, "bài viết"]})[1]["submission_id"]
+        s1.post(f"/api/assignments/{a2}/start")
+        sub2 = s1.post(f"/api/assignments/{a2}/submit", {"answers": [3]})[1]["submission_id"]
+        # 2) kho đề: một đề cho xem đáp án (làm 2 lần sai cùng câu), một đề ẩn
+        l1 = lib("SCS kho xem được", 1, [q(4, 1), q(5, 2)])
+        l2 = lib("SCS kho ẩn", 0, [q(6, 0)])
+        for _ in range(2):
+            d = s1.post(f"/api/library/{l1}/start")[1]
+            self.assertEqual(s1.post(f"/api/practice/{d['id']}/submit", {"answers": [0, 2]})[0], 200)
+        lib_pid = d["id"]
+        d = s1.post(f"/api/library/{l2}/start")[1]
+        s1.post(f"/api/practice/{d['id']}/submit", {"answers": []})                                          # bỏ trống
+        # 3) tự luyện theo chuyên đề (chèn trực tiếp một lượt đã nộp)
+        pq = [q(7, 3), {"id": "mkg", "t": "tf", "q": "Đúng sai", "sts": ["a", "b", "c", "d"], "ans": [0, 1, 0, 1], "sol": "gg"}]
+        pans = [3, [0, 1, 0, 1]]
+        sc, mx, det = grading.grade_points(pq, pans, reveal=True)
+        con = db.connect()
+        cur = con.execute("INSERT INTO practice(student_id,title,topics,questions,duration_min,answers,score,max_score,details,started_at,submitted_at,scheme) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)",
+                          (sid1, "Luyện tập · Hàm số", json.dumps(["Hàm số"]), json.dumps(pq), 10, json.dumps(pans), sc, mx, json.dumps(det), 1000, 2000))
+        con.commit()
+        pq2 = [q(8, 1)]
+        sc2, mx2, det2 = grading.grade_points(pq2, [2], reveal=True)
+        con.execute("INSERT INTO practice(student_id,title,topics,questions,duration_min,answers,score,max_score,details,started_at,submitted_at,scheme) VALUES(?,?,?,?,?,?,?,?,?,?,?,1)",
+                    (sid1, "Luyện tập · Hình", json.dumps(["Hình học"]), json.dumps(pq2), 2, "[2]", sc2, mx2, json.dumps(det2), 1100, 2100))
+        con.commit()
+        con.close()
+
+        st, M = s1.get("/api/me/mistakes")
+        self.assertEqual(st, 200, M)
+        by = {m["qkey"]: m for m in M["items"]}
+        self.assertEqual(set(by), {"mk1", "mk3", "mk4", "mk6", "mk8"})                                     # mk7 đúng; tự luận không vào sổ; mkg đúng
+        self.assertEqual((by["mk1"]["source"], by["mk3"]["source"], by["mk4"]["source"], by["mk8"]["source"]), ("assign", "assign", "library", "practice"))
+        self.assertEqual(M["sources"], ["assign", "practice", "library"])
+        self.assertEqual(M["types"], ["mcq"])
+        self.assertEqual(by["mk8"]["topic"], "Hình học")
+        self.assertEqual(by["mk8"]["title"], "Luyện tập · Hình")
+        # kiểm tra thứ tự: lần sai gần nhất trước
+        ats = [m["at"] for m in M["items"]]
+        self.assertEqual(ats, sorted(ats, reverse=True))
+        # bài giao show_result=1: có đáp án; show_result=0: ẩn, không retry
+        m = by["mk1"]
+        self.assertEqual((m["reveal"], m["key"], m["sol"], m["given"], m["can_retry"], m["wrong_count"]), (True, 1, "giải mk1", 0, True, 1))
+        self.assertNotIn("ans", m["question"])
+        m = by["mk3"]
+        self.assertEqual((m["reveal"], m["can_retry"], m["given"]), (False, False, 3))
+        self.assertIn("reveal_note", m)
+        for k in ("key", "sol", "solImg"):
+            self.assertNotIn(k, m)
+        self.assertNotIn("giải mk3", json.dumps(m))
+        # kho đề: cho xem → có key; ẩn → như bài giao ẩn; bỏ trống giữ nguyên given rỗng
+        self.assertEqual((by["mk4"]["reveal"], by["mk4"]["key"], by["mk4"]["can_retry"]), (True, 1, True))
+        self.assertEqual((by["mk6"]["reveal"], by["mk6"]["can_retry"], by["mk6"]["given"] in (None, "")), (False, False, True))
+        self.assertNotIn("key", by["mk6"])
+        self.assertNotIn("giải mk6", json.dumps(by["mk6"]))
+        # 4) cùng câu sai 2 lần → gộp, wrong_count=2
+        self.assertEqual(by["mk4"]["wrong_count"], 2)
+        self.assertEqual(len(M["items"]), 5)
+        # lọc
+        self.assertEqual({m["qkey"] for m in s1.get("/api/me/mistakes?source=library")[1]["items"]}, {"mk4", "mk6"})
+        self.assertEqual([m["qkey"] for m in s1.get("/api/me/mistakes?type=tf")[1]["items"]], [])
+        self.assertEqual(s1.get("/api/me/mistakes?source=abc")[0], 400)
+        self.assertEqual(s1.get("/api/me/mistakes?resolved=2")[0], 400)
+        # 9) tổng quan
+        st, h = s1.get("/api/me/history")
+        S = h["summary"]
+        # 6 lượt: giao 2 + kho 3 + tự luyện 2 = 7 bài
+        self.assertEqual(S["works"], 7)
+        # câu chấm tự động: a1 2, a2 1, kho 2+2+1, tự luyện 2+1 = 11; đúng: a1 mk2, kho lần 1 mk5, lần 2 mk5, mkg, mk7? (mk7 sai: đáp án 3 đúng ans=3 → đúng)
+        self.assertEqual(S["questions"], 11)
+        self.assertEqual(S["correct"], 5)
+        self.assertEqual(S["correct_rate"], round(5 * 100 / 11, 1))
+        self.assertEqual(S["by_type"]["mcq"], {"done": 10, "correct": 4})
+        self.assertEqual(S["by_type"]["tf"], {"done": 1, "correct": 1})
+        self.assertEqual(S["by_type"]["short"], {"done": 0, "correct": 0})
+        self.assertEqual((S["mistakes_open"], S["mistakes_resolved"]), (5, 0))
+        self.assertEqual(len(h["recent"]), 7)
+        self.assertEqual({r["source"] for r in h["recent"]}, {"assign", "practice", "library"})
+        rec = {(r["source"], r["title"]): r for r in h["recent"] if r["title"] in ("SCS giao xem được", "SCS giao ẩn", "Luyện tập · Hình")}
+        r1 = rec[("assign", "SCS giao xem được")]
+        self.assertEqual((r1["n_total"], r1["n_wrong"], r1["score10"], r1["ref"]), (2, 1, 5.0, {"assignment_id": a1, "submission_id": sub1}))
+        self.assertEqual(rec[("assign", "SCS giao ẩn")]["ref"], {"assignment_id": a2, "submission_id": sub2})
+        self.assertEqual(rec[("practice", "Luyện tập · Hình")]["n_wrong"], 1)
+        self.assertEqual(h["recent"][0]["at"], max(r["at"] for r in h["recent"]))
+        self.assertTrue(any(r["ref"] == {"practice_id": lib_pid} for r in h["recent"]))
+        # ref mở được bằng tuyến xem lại sẵn có
+        self.assertEqual(s1.get(f"/api/assignments/{a1}/my/{sub1}")[0], 200)
+        self.assertEqual(s1.get(f"/api/practice/{lib_pid}")[0], 200)
+        # 5) resolve / bỏ resolve; 6) qkey bịa → 404
+        self.assertEqual(s1.post("/api/me/mistakes/resolve", {"qkey": "mk1", "resolved": True})[1]["resolved"], True)
+        self.assertNotIn("mk1", [m["qkey"] for m in s1.get("/api/me/mistakes")[1]["items"]])
+        self.assertEqual([m["qkey"] for m in s1.get("/api/me/mistakes?resolved=1")[1]["items"]], ["mk1"])
+        S = s1.get("/api/me/history")[1]["summary"]
+        self.assertEqual((S["mistakes_open"], S["mistakes_resolved"]), (4, 1))
+        self.assertEqual(s1.post("/api/me/mistakes/resolve", {"qkey": "mk1", "resolved": False})[0], 200)
+        self.assertIn("mk1", [m["qkey"] for m in s1.get("/api/me/mistakes")[1]["items"]])
+        self.assertEqual(s1.get("/api/me/mistakes?resolved=1")[1]["items"], [])
+        self.assertEqual(s1.post("/api/me/mistakes/resolve", {"qkey": "khong-co-that", "resolved": True})[0], 404)
+        self.assertEqual(s1.post("/api/me/mistakes/resolve", {"qkey": "mk7", "resolved": True})[0], 404)   # câu đã làm đúng
+        self.assertEqual(s1.post("/api/me/mistakes/resolve", {"qkey": "mk1", "resolved": "yes"})[0], 400)
+        self.assertEqual(s1.post("/api/me/mistakes/resolve", {"qkey": "x" * 201, "resolved": True})[0], 400)
+        self.assertEqual(s1.post("/api/me/mistakes/resolve", {"resolved": True})[0], 400)
+        # 7) học sinh khác không thấy, không đánh dấu được
+        self.assertEqual(s2.get("/api/me/mistakes")[1]["items"], [])
+        self.assertEqual(s2.get("/api/me/history")[1]["summary"]["works"], 0)
+        self.assertEqual(s2.post("/api/me/mistakes/resolve", {"qkey": "mk1", "resolved": True})[0], 404)
+        self.assertEqual(s2.post("/api/me/mistakes/practice", {"qkeys": ["mk1"]})[0], 400)
+        # 8) làm lại câu sai: chỉ câu được phép; không cộng thưởng
+        self.assertEqual(s1.post("/api/me/mistakes/practice", {"qkeys": []})[0], 400)
+        self.assertEqual(s1.post("/api/me/mistakes/practice", {"qkeys": "mk1"})[0], 400)
+        self.assertEqual(s1.post("/api/me/mistakes/practice", {"qkeys": ["mk" + str(i) for i in range(41)]})[0], 400)
+        self.assertEqual(s1.post("/api/me/mistakes/practice", {"qkeys": ["mk3", "mk6"]})[0], 400)         # toàn câu chưa được xem đáp án
+        st, r = s1.post("/api/me/mistakes/practice", {"qkeys": ["mk1", "mk3", "mk4", "mk6", "mk8"]})
+        self.assertEqual(st, 200, r)
+        self.assertEqual((r["title"], len(r["questions"]), r["duration_min"], r["remaining"], r["max_points"]), ("Làm lại câu sai", 3, 6, 360, 0.75))
+        self.assertNotIn('"ans"', json.dumps(r["questions"]))
+        self.assertNotIn("giải mk", json.dumps(r["questions"]))
+        con = db.connect()
+        row = con.execute("SELECT * FROM practice WHERE id=?", (r["id"],)).fetchone()
+        self.assertEqual((row["no_bonus"], row["scheme"], row["lib_id"], row["topics"]), (1, 1, None, "[]"))
+        stored = {x["id"]: x for x in json.loads(row["questions"])}
+        self.assertEqual(set(stored), {"mk1", "mk4", "mk8"})
+        # nộp: đáp án đúng theo bản đã đảo phương án
+        ans = [stored[x["id"]]["ans"] for x in json.loads(row["questions"])]
+        st, res = s1.post(f"/api/practice/{r['id']}/submit", {"answers": ans})
+        self.assertEqual(st, 200, res)
+        self.assertEqual((res["score"], res["max"], res["bonus"]), (0.75, 0.75, None))
+        self.assertIsNone(con.execute("SELECT 1 FROM bonus_log WHERE practice_id=?", (r["id"],)).fetchone())
+        self.assertEqual(con.execute("SELECT COUNT(*) n FROM bonus_log WHERE student_id=?", (sid1,)).fetchone()["n"], 0)
+        con.close()
+        # lần làm lại tính vào lịch sử: câu vẫn nằm trong sổ cho đến khi bấm "Đã hiểu"
+        h = s1.get("/api/me/history")[1]
+        self.assertEqual(h["summary"]["works"], 8)
+        self.assertEqual(h["summary"]["mistakes_open"], 5)
+        self.assertEqual(h["recent"][0]["title"], "Làm lại câu sai")
+        # đổi cấu hình: đề kho ẩn → xem được thì câu hiện đáp án; tắt đáp án đề kho đang xem được → ẩn lại
+        self.assertEqual(lan.patch(f"/api/library/{l2}", {"show_answers": 1})[0], 200)
+        m6 = {m["qkey"]: m for m in s1.get("/api/me/mistakes")[1]["items"]}["mk6"]
+        self.assertEqual((m6["reveal"], m6["key"], m6["can_retry"]), (True, 0, True))
+        self.assertEqual(lan.patch(f"/api/library/{l1}", {"show_answers": 0})[0], 200)
+        m4 = {m["qkey"]: m for m in s1.get("/api/me/mistakes")[1]["items"]}["mk4"]
+        self.assertEqual((m4["reveal"], m4["can_retry"]), (False, False))
+        self.assertNotIn("key", m4)
+        # mục kho đã xóa: đáp án hiện
+        self.assertEqual(lan.delete(f"/api/library/{l1}")[0], 200)
+        m4 = {m["qkey"]: m for m in s1.get("/api/me/mistakes")[1]["items"]}["mk4"]
+        self.assertEqual((m4["reveal"], m4["key"]), (True, 1))
+        # nâng cấp CSDL chạy lại an toàn
+        db.init()
+        con = db.connect()
+        self.assertIn("no_bonus", [x[1] for x in con.execute("PRAGMA table_info(practice)").fetchall()])
+        self.assertIsNotNone(con.execute("SELECT name FROM sqlite_master WHERE name='mistake_marks'").fetchone())
+        con.close()
+
+
 if __name__ == "__main__":
     unittest.main()

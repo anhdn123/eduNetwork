@@ -238,8 +238,9 @@ async function drawLibrary() {
   const row = x => {
     const st = x.status === 'open' ? '<span class="lib-pill open">Đang mở</span>' : x.status === 'soon' ? `<span class="lib-pill soon">Chưa mở${x.open_at ? ' · mở lúc ' + fmtLibTime(x.open_at) : ''}</span>` : '<span class="lib-pill closed">Đã đóng</span>';
     const done = x.attempts ? `<span class="lib-done">Đã làm ${x.attempts} lần${x.best10 != null ? ' · cao nhất ' + fmtScore(x.best10) : ''}</span>${x.last_id ? ` <a href="#library" class="lib-rv" data-rv="${x.last_id}">Xem lại</a>` : ''}` : '';
+    const lb = x.leaderboard ? ` <a href="#library" class="lib-lb" data-lb="${x.id}">${x.my_rank ? `🏆 Hạng ${x.my_rank}/${x.ranked}` : '🏆 Xếp hạng'}</a>` : '';
     return `<div class="lib-row ${x.status === 'open' ? 'can' : ''}" data-id="${x.id}"><div class="lib-name">${esc(x.title)}</div>
-      <div class="lib-meta"><span class="lib-info">${x.n_questions} câu, ${x.duration_min ? x.duration_min + ' phút' : 'không giới hạn thời gian'}</span>${done}${st}</div></div>`;
+      <div class="lib-meta"><span class="lib-info">${x.n_questions} câu, ${x.duration_min ? x.duration_min + ' phút' : 'không giới hạn thời gian'}</span>${done}${lb}${st}</div></div>`;
   };
   const drawList = () => {
     const q = plain(libQ.trim()), box = $('#lib-list', host);
@@ -247,8 +248,9 @@ async function drawLibrary() {
     shown.sort((a, b) => (a.section || '').localeCompare(b.section || '', 'vi') || a.title.localeCompare(b.title, 'vi', {numeric: true}));   // theo nhóm, trong nhóm Đề số 01, 02, … theo thứ tự số
     const groups = new Map(); shown.forEach(x => { const k = x.section || 'Đề luyện tập'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
     box.innerHTML = groups.size ? [...groups].map(([k, xs]) => `<h3 class="lib-group">${esc(k)}</h3><div class="lib-card">${xs.map(row).join('')}</div>`).join('') : '<div class="card empty">Không có đề nào khớp.</div>';
-    $$('.lib-row.can', box).forEach(el => el.onclick = e => { if (e.target.closest('[data-rv]')) return; startLib(items.find(x => x.id === +el.dataset.id)); });
+    $$('.lib-row.can', box).forEach(el => el.onclick = e => { if (e.target.closest('[data-rv],[data-lb]')) return; startLib(items.find(x => x.id === +el.dataset.id)); });
     $$('[data-rv]', box).forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); reviewLib(+a.dataset.rv); });
+    $$('[data-lb]', box).forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); libBoard(+a.dataset.lb); });
   };
   $$('.lib-tabs [data-g]', host).forEach(b => b.onclick = () => { libGrade = b.dataset.g; $$('.lib-tabs [data-g]', host).forEach(x => x.classList.toggle('on', x === b)); drawList(); });
   $('#lib-q', host).oninput = e => { libQ = e.target.value; drawList(); };
@@ -262,12 +264,140 @@ async function startLib(x) {
     LBX.runExam(data, {submitUrl: '/api/practice/' + data.id + '/submit', after: drawLibrary});
   } catch (e) { toast(e.message); }
 }
+/* Bảng xếp hạng của một đề trong kho: top 50 + dòng của mình; bấm tên để xem bài làm (khi được phép) */
+async function libBoard(lid) {
+  let r;
+  try { r = await api.get(`/api/library/${lid}/leaderboard`); } catch (e) { toast(e.message); return; }
+  if (!r.enabled) { toast('Đề này không có bảng xếp hạng'); return; }
+  const medal = k => k === 1 ? '🥇' : k === 2 ? '🥈' : k === 3 ? '🥉' : String(k);
+  const canOpen = r.can_view && r.viewable;
+  const tr = x => `<tr class="${x.me ? 'lib-me' : ''}"><td>${medal(x.rank)}</td><td>${canOpen && x.key ? `<a class="lib-pk" href="#library" data-k="${esc(x.key)}">${esc(x.name)}</a>` : esc(x.name)}</td><td>${esc(x.class_name)}</td><td>${fmtScore(x.best10)}</td><td>${mmss(x.spent_sec || 0)}</td><td>${x.attempts}</td></tr>`;
+  const body = r.rows.length ? `<div class="lib-lbw"><table class="lib-lbt"><tr><th>Hạng</th><th>Họ tên</th><th>Lớp</th><th>Điểm</th><th>Thời gian</th><th>Số lần</th></tr>
+    ${r.rows.map(tr).join('')}${r.me ? `<tr><td colspan="6" style="text-align:center">…</td></tr>${tr(r.me)}` : ''}</table></div>` : '<div class="card empty">Chưa có ai nộp bài đề này.</div>';
+  const hint = r.can_view && !r.viewable ? '<p class="muted" style="font-size:12px;margin:8px 0 0">Làm đề này ít nhất một lần để xem bài của các bạn.</p>' : '';
+  const m = modal(`<h2>Bảng xếp hạng · ${esc(r.title)}</h2>${body}${hint}`, true);
+  $$('[data-k]', m.b).forEach(a => a.onclick = e => { e.preventDefault(); libPeer(lid, a.dataset.k); });
+}
+async function libPeer(lid, key) {
+  try {
+    const r = await api.get(`/api/library/${lid}/leaderboard/${encodeURIComponent(key)}`);
+    modal(`<h2>Bài làm của ${esc(r.name)} · ${fmtScore(r.score10)}/10 · ${mmss(r.spent_sec || 0)}</h2><p class="muted" style="font-size:12px;margin:0 0 8px">${esc(r.class_name)} · đúng ${fmtScore(r.score)}/${r.max} câu</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, 'Bạn ấy chọn')}</div>`, true);
+  } catch (e) { toast(e.message); }
+}
 async function reviewLib(pid) {
   try {
     const r = await api.get('/api/practice/' + pid), rep = await reportMap('practice', pid);
     const m = modal(`<h2>${esc(r.title)}</h2><p style="font-size:13px">Điểm: <b>${fmtScore(r.score10)}</b>/10 · đúng ${fmtScore(r.score)}/${r.max} câu · thời gian ${mmss(r.spent_sec || 0)}${r.duration_min ? ` / ${r.duration_min} phút` : ''}</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, undefined, rep)}</div>`, true);
     attachReports(m.b, {source: 'practice', source_id: pid, questions: r.questions, details: r.details, redraw: () => { m.close(); reviewLib(pid); }});
   } catch (e) { toast(e.message); }
+}
+
+/* ---------- Lịch sử làm bài & Sổ câu sai: tổng hợp bài giao, tự luyện, kho đề; câu sai gom một chỗ để xem lại và làm lại ---------- */
+let hsSrc = '', hsType = '', hsDone = false;   // giữ bộ lọc khi vẽ lại
+const hsSel = new Set();
+const HS_SRC = {assign: 'Bài giao', practice: 'Tự luyện', library: 'Kho đề'};
+const hsPill = s => `<span class="hs-pill hs-${esc(s)}">${esc(HS_SRC[s] || s)}</span>`;
+const hsNum = v => v == null ? '—' : fmtScore(v);
+function hsSummaryHTML(sm) {
+  const bt = sm.by_type || {}, tile = (v, l) => `<div class="hs-tile"><b>${v}</b><span>${l}</span></div>`;
+  const bars = ['mcq', 'tf', 'short'].map(t => {
+    const x = bt[t] || {done: 0, correct: 0}, pc = x.done ? Math.round(x.correct * 100 / x.done) : 0;
+    return `<div class="hs-bar"><div class="hs-bar-h"><span>${TYPE_VN[t]}</span><b>${x.done ? pc + '%' : '—'}</b></div><div class="hs-track"><i style="width:${pc}%"></i></div><small>${x.correct}/${x.done} câu đúng</small></div>`;
+  }).join('');
+  const rate = sm.correct_rate == null ? '—' : Math.round(sm.correct_rate) + '%';
+  return `<div class="hs-tiles">${tile(sm.works || 0, 'bài đã làm')}${tile(hsNum(sm.avg10), 'điểm trung bình /10')}${tile(rate, 'tỉ lệ câu đúng')}${tile(sm.mistakes_open || 0, 'câu sai chưa xem lại')}</div>
+    <div class="hs-bars">${bars}</div>`;
+}
+function hsRecentHTML(recent) {
+  if (!recent.length) return '<div class="card empty">Bạn chưa nộp bài nào.</div>';
+  return `<div class="hs-recent">${recent.slice(0, 30).map((x, i) => `<div class="hs-rrow">${hsPill(x.source)}<div class="hs-rt"><b>${esc(x.title)}</b><small>${fmtDate(x.at)}</small></div><div class="hs-rs"><b>${hsNum(x.score10)}</b>/10</div><div class="hs-rw ${x.n_wrong ? 'bad' : ''}">${x.n_wrong ? x.n_wrong + ' câu sai' : 'Không sai'}</div><button class="btn btn-outline sm" data-rv="${i}">Xem lại</button></div>`).join('')}</div>${recent.length > 30 ? `<div class="muted" style="font-size:12px;margin-top:6px">Đang hiện 30 bài gần nhất.</div>` : ''}`;
+}
+function hsOpenReview(x) {
+  const ref = x.ref || {};
+  if (x.source === 'assign') return review({id: ref.assignment_id}, ref.submission_id).catch(e => toast(e.message));
+  return reviewLib(ref.practice_id);
+}
+// Một câu sai: dựng detail rồi dùng lại LBX.reviewHTML cho đúng một câu để giữ cách vẽ trắc nghiệm / đúng sai / trả lời ngắn
+function hsCardHTML(it) {
+  const d = {score: it.score, given: it.given};
+  if (it.reveal) { if (it.key !== undefined) d.key = it.key; if (it.sol !== undefined) d.sol = it.sol; if (it.solImg !== undefined) d.solImg = it.solImg; }
+  let body;
+  try { body = LBX.reviewHTML([it.question], [d]).replace(/<div class="rv-sum">.*?<\/div>/, '').replace('Câu 1. ', ''); }
+  catch (e) { body = `<div>${LBX.qBody(it.question)}</div>`; }
+  const sel = hsSel.has(it.qkey);
+  return `<div class="hs-card ${sel ? 'sel' : ''}" data-k="${esc(it.qkey)}">
+    <div class="hs-ch">${it.can_retry ? `<label class="hs-chk"><input type="checkbox" data-sel ${sel ? 'checked' : ''}><span>Chọn</span></label>` : ''}${hsPill(it.source)}<span class="hs-ct">${esc(it.title)} · ${fmtDate(it.at)}</span>${it.topic ? `<span class="hs-topic">${esc(it.topic)}</span>` : ''}<span class="hs-wc">Sai ${it.wrong_count || 1} lần</span></div>
+    <div class="hs-body">${body}</div>
+    ${it.reveal ? '' : `<div class="hs-note">${esc(it.reveal_note || 'Đáp án và lời giải chưa được mở.')}</div>`}
+    <div class="hs-ca"><button class="btn ${hsDone ? 'btn-outline' : 'btn-blue'} sm" data-res>${hsDone ? '↺ Chưa hiểu' : '✓ Đã hiểu'}</button></div></div>`;
+}
+async function drawHistory() {
+  const host = $('#v-history');
+  if (!host.dataset.init) host.innerHTML = '<div class="card empty">Đang tải...</div>';
+  let h;
+  try { h = await api.get('/api/me/history'); } catch (e) { host.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+  host.dataset.init = '1';
+  const recent = h.recent || [];
+  const opt = (arr, cur) => arr.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('');
+  host.innerHTML = `<div class="hs">
+    <h2 class="hs-h">📒 Lịch sử làm bài</h2>
+    <div id="hs-sum">${hsSummaryHTML(h.summary || {})}</div>
+    <h3 class="hs-h2">Bài đã làm gần đây</h3>
+    <div id="hs-recent">${hsRecentHTML(recent)}</div>
+    <h3 class="hs-h2">Sổ câu sai <small>— câu làm sai hoặc bỏ trống, xem lại để rút kinh nghiệm</small></h3>
+    <div class="hs-filters">
+      <div class="hs-seg"><button type="button" data-d="0" class="${hsDone ? '' : 'on'}">Chưa hiểu</button><button type="button" data-d="1" class="${hsDone ? 'on' : ''}">Đã hiểu</button></div>
+      <select id="hs-src">${opt([['', 'Mọi nguồn'], ['assign', 'Bài giao'], ['practice', 'Tự luyện'], ['library', 'Kho đề']], hsSrc)}</select>
+      <select id="hs-type">${opt([['', 'Mọi dạng câu'], ['mcq', 'Trắc nghiệm'], ['tf', 'Đúng/Sai'], ['short', 'Trả lời ngắn']], hsType)}</select>
+    </div>
+    <div id="hs-list"></div>
+    <div class="hs-bar-act" id="hs-act" hidden><label class="hs-chk"><input type="checkbox" id="hs-all"><span>Chọn tất cả</span></label><button class="btn btn-blue" id="hs-go">🔁 Làm lại 0 câu đã chọn</button></div></div>`;
+  $$('[data-rv]', host).forEach(b => b.onclick = () => hsOpenReview(recent[+b.dataset.rv]));
+  $$('.hs-seg [data-d]', host).forEach(b => b.onclick = () => { hsDone = b.dataset.d === '1'; hsSel.clear(); $$('.hs-seg [data-d]', host).forEach(x => x.classList.toggle('on', x === b)); loadMistakes(); });
+  $('#hs-src', host).onchange = e => { hsSrc = e.target.value; loadMistakes(); };
+  $('#hs-type', host).onchange = e => { hsType = e.target.value; loadMistakes(); };
+  loadMistakes();
+}
+async function loadMistakes() {
+  const host = $('#v-history'), box = $('#hs-list', host); if (!box) return;
+  let r;
+  try { r = await api.get(`/api/me/mistakes?source=${encodeURIComponent(hsSrc)}&type=${encodeURIComponent(hsType)}&resolved=${hsDone ? 1 : 0}`); }
+  catch (e) { box.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+  const items = r.items || [], keys = new Set(items.filter(x => x.can_retry).map(x => x.qkey));
+  [...hsSel].forEach(k => { if (!keys.has(k)) hsSel.delete(k); });
+  box.innerHTML = items.length ? items.map(hsCardHTML).join('') : `<div class="card empty">${hsDone ? 'Chưa có câu nào đánh dấu đã hiểu.' : 'Chưa có câu sai nào — tốt lắm!'}</div>`;
+  const act = $('#hs-act', host), all = $('#hs-all', host), go = $('#hs-go', host);
+  const upd = () => {
+    act.hidden = !keys.size;
+    go.textContent = hsSel.size ? `🔁 Làm lại ${hsSel.size} câu đã chọn` : "🔁 Chọn câu để làm lại"; go.disabled = !hsSel.size;
+    all.checked = keys.size > 0 && hsSel.size === keys.size;
+    $$('.hs-card', box).forEach(c => c.classList.toggle('sel', hsSel.has(c.dataset.k)));
+  };
+  $$('.hs-card', box).forEach(c => {
+    const k = c.dataset.k, cb = $('[data-sel]', c);
+    if (cb) cb.onchange = () => { cb.checked ? hsSel.add(k) : hsSel.delete(k); upd(); };
+    $('[data-res]', c).onclick = async e => {
+      e.target.disabled = true;
+      try {
+        await api.post('/api/me/mistakes/resolve', {qkey: k, resolved: !hsDone}); hsSel.delete(k);
+        toast(hsDone ? 'Đã chuyển về “Chưa hiểu”' : 'Đã đánh dấu đã hiểu');
+        api.get('/api/me/history').then(h => { const s = $('#hs-sum', host); if (s) s.innerHTML = hsSummaryHTML(h.summary || {}); }).catch(() => {});
+        loadMistakes();
+      } catch (er) { e.target.disabled = false; toast(er.message); }
+    };
+  });
+  all.onchange = () => { hsSel.clear(); if (all.checked) keys.forEach(k => hsSel.add(k)); $$('[data-sel]', box).forEach(cb => { cb.checked = all.checked; }); upd(); };
+  go.onclick = async () => {
+    const qkeys = [...hsSel].slice(0, 40); if (!qkeys.length) return;
+    if (hsSel.size > 40) toast('Mỗi lượt làm lại tối đa 40 câu, hệ thống lấy 40 câu đầu');
+    go.disabled = true;
+    try {
+      const data = await api.post('/api/me/mistakes/practice', {qkeys});
+      hsSel.clear();
+      LBX.runExam(data, {submitUrl: '/api/practice/' + data.id + '/submit', after: drawHistory});
+    } catch (e) { toast(e.message); go.disabled = false; }
+  };
+  upd();
 }
 
 /* ---------- Điểm của tôi: thưởng/phạt trong tháng (bài kiểm tra, luyện tập, đi muộn, bài quá hạn không làm) ---------- */
@@ -376,16 +506,17 @@ async function loadHelp() {
 
 $$('#stabs button').forEach(b => b.onclick = () => {
   $$('#stabs button').forEach(x => x.classList.toggle('on', x === b)); b.scrollIntoView({block: 'nearest', inline: 'nearest'});   // điện thoại: hàng tab vuốt ngang
-  $('#v-assigned').hidden = b.dataset.t !== 'assigned'; $('#v-practice').hidden = b.dataset.t !== 'practice'; $('#v-library').hidden = b.dataset.t !== 'library'; $('#v-points').hidden = b.dataset.t !== 'points'; $('#v-help').hidden = b.dataset.t !== 'help';
+  $('#v-assigned').hidden = b.dataset.t !== 'assigned'; $('#v-practice').hidden = b.dataset.t !== 'practice'; $('#v-library').hidden = b.dataset.t !== 'library'; $('#v-history').hidden = b.dataset.t !== 'history'; $('#v-points').hidden = b.dataset.t !== 'points'; $('#v-help').hidden = b.dataset.t !== 'help';
   if (b.dataset.t === 'practice') drawPractice();
   if (b.dataset.t === 'library') drawLibrary();
+  if (b.dataset.t === 'history') drawHistory();
   if (b.dataset.t === 'points') drawPoints();
   if (b.dataset.t === 'help') drawHelp();
 });
 
 draw();
 api.get('/api/help').then(r => { const tb = $('#stabs [data-t="help"]'); if (tb && r.unseen) tb.textContent = `🙋 Hỏi bài (${r.unseen} trả lời mới)`; }).catch(() => {});
-const hashTab = () => { const t = location.hash.slice(1); if (t === 'practice' || t === 'library' || t === 'points' || t === 'help') { const b = $('#stabs [data-t="' + t + '"]'); if (b) b.click(); } };
+const hashTab = () => { const t = location.hash.slice(1); if (t === 'practice' || t === 'library' || t === 'history' || t === 'points' || t === 'help') { const b = $('#stabs [data-t="' + t + '"]'); if (b) b.click(); } };
 hashTab();
 window.addEventListener('hashchange', hashTab);
 })();

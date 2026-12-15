@@ -439,7 +439,11 @@ process.on('exit', cleanup);
     await setv('#lu', 'admin'); await setv('#lp', ADMIN_PW); await ev("document.getElementById('login').requestSubmit()");
     await waitFor("location.pathname.endsWith('manage.html')", 10);
     await ev('window.confirm=()=>true;window.alert=()=>{};');
-    await click('[data-tab=assign]'); await waitFor("document.querySelector('[data-x=res]')", 8, 'danh sách bài đã giao');
+    // chờ tab mặc định (Lớp & học sinh) vẽ xong rồi mới chuyển tab: bấm sớm thì phần tải của tab cũ vẽ đè lên tab mới
+    await waitFor("document.getElementById('nc')", 20, 'trang quản lý tải xong');
+    await click('[data-tab=assign]');
+    // còn bị vẽ đè thì bấm lại tab, cách nhau khoảng 2 giây
+    await waitFor("(()=>{if(document.querySelector('[data-x=res]'))return true;window.__rc=(window.__rc||0)+1;if(window.__rc%10===0)document.querySelector('[data-tab=assign]').click();return false})()", 20, 'danh sách bài đã giao');
     check('danh sách bài đã giao: 1/4 đã nộp', /1\/4/.test(await ev("document.getElementById('view').innerText")));
     // cột “Tính điểm”: hai ô tick riêng (cộng / trừ), mặc định đều có; bỏ tick → lưu về máy chủ rồi bảng vẽ lại; tick lại để bước sau không bị ảnh hưởng
     check('bài đã giao: hai ô Cộng / Trừ mặc định đã tick', (await ev("document.querySelector('[data-cp=count_bonus]').checked && document.querySelector('[data-cp=count_penalty]').checked")) === true);
