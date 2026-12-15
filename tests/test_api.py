@@ -2461,5 +2461,129 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(lan.patch(f"/api/assignments/{off}", {"proctor": True, "proctor_max": 5})[0], 200)
         self.assertEqual(stu.post(f"/api/assignments/{off}/proctor", {"events": [{"k": "blur"}]})[1], {"on": True, "n": 1, "max": 5, "auto": False})
 
+    def test_zz_library(self):
+        """Kho đề: giáo viên đưa đề cố định vào kho cho lớp; học sinh làm nhiều lần, không cộng điểm thưởng, ẩn đáp án khi cấu hình."""
+        lan, binh = self.C(), self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        binh.post("/api/login", {"username": "binh", "password": type(self).binh_pw})
+        c1 = lan.post("/api/classes", {"name": "KHO1", "grade": "9"})[1]["id"]
+        c2 = lan.post("/api/classes", {"name": "KHO2", "grade": "9"})[1]["id"]
+        a1 = lan.post("/api/students/bulk", {"class_id": c1, "rows": ["Kho Một", "Kho Hai"]})[1]["accounts"]
+        a2 = lan.post("/api/students/bulk", {"class_id": c2, "rows": ["Kho Ba"]})[1]["accounts"][0]
+        s1, s2, other = self.C(), self.C(), self.C()
+        s1.post("/api/login", {"username": a1[0]["username"], "password": a1[0]["password"]})
+        s2.post("/api/login", {"username": a1[1]["username"], "password": a1[1]["password"]})
+        other.post("/api/login", {"username": a2["username"], "password": a2["password"]})
+        qs = [mcq(1, 1), mcq(2, 2)]
+        qs = [{**q, "id": f"lib{i}"} for i, q in enumerate(qs)]
+        body = {"title": "Ôn tập kiểm tra định kỳ - Đề số 01", "grade": "9", "section": "Kiểm tra định kỳ", "duration_min": 90,
+                "class_ids": [c1], "exam": {"variations": [{"code": "M1", "questions": qs}], "subject": "Toán", "grade": "9"}}
+        # --- tạo ---
+        self.assertEqual(lan.post("/api/library", {**body, "class_ids": []})[0], 200)   # lớp rỗng vẫn tạo được (chưa mở cho lớp nào)
+        self.assertEqual(lan.post("/api/library", {**body, "open_at": 2000, "close_at": 1000})[0], 400)
+        self.assertEqual(lan.post("/api/library", {**body, "class_ids": [999999]})[0], 404)
+        self.assertEqual(lan.post("/api/library", {**body, "grade": "13"})[0], 400)
+        self.assertEqual(lan.post("/api/library", {**body, "exam": None})[0], 400)
+        self.assertEqual(binh.post("/api/library", body)[0], 404)                                           # lớp của giáo viên khác
+        st, r = lan.post("/api/library", body)
+        self.assertEqual(st, 200, r)
+        lid = r["id"]
+        eid = lan.get("/api/library/exams")[1]["exams"][0]["id"]
+        self.assertEqual(binh.get("/api/library/exams")[1]["exams"], [])
+        self.assertEqual(binh.post("/api/library", {**body, "exam": None, "exam_id": eid, "class_ids": []})[0], 404)   # đề của giáo viên khác
+        st, r = lan.post("/api/library", {**body, "title": "Đề từ đề đã giao", "exam": None, "exam_id": eid, "show_answers": False})
+        self.assertEqual(st, 200, r)
+        lid2 = r["id"]
+        lst = lan.get("/api/library")[1]["items"]
+        it = {x["id"]: x for x in lst}[lid]
+        self.assertEqual((it["n_questions"], it["n_variations"], it["class_ids"], it["attempts"], it["students"], it["show_answers"]), (2, 1, [c1], 0, 0, 1))
+        self.assertEqual(it["classes"], [{"id": c1, "name": "KHO1"}])
+        self.assertEqual({x["id"]: x["show_answers"] for x in lst}[lid2], 0)
+        self.assertEqual(binh.get("/api/library")[1]["items"], [])
+        # --- phân quyền giáo viên khác ---
+        self.assertEqual(binh.patch(f"/api/library/{lid}", {"title": "x"})[0], 404)
+        self.assertEqual(binh.delete(f"/api/library/{lid}")[0], 404)
+        self.assertEqual(binh.get(f"/api/library/{lid}/results")[0], 404)
+        self.assertEqual(s1.get("/api/library")[0], 403)
+        self.assertEqual(lan.get("/api/library/my")[0], 403)
+        # --- học sinh thấy / không thấy ---
+        st, my = s1.get("/api/library/my")
+        self.assertEqual(st, 200, my)
+        self.assertEqual(my["grades"], ["9"])
+        m = {x["id"]: x for x in my["items"]}
+        self.assertEqual((m[lid]["status"], m[lid]["n_questions"], m[lid]["attempts"], m[lid]["best10"], m[lid]["last_id"]), ("open", 2, 0, None, None))
+        self.assertEqual(other.get("/api/library/my")[1]["items"], [])
+        self.assertEqual(other.post(f"/api/library/{lid}/start")[0], 403)
+        # --- start / submit ---
+        st, d = s1.post(f"/api/library/{lid}/start")
+        self.assertEqual(st, 200, d)
+        self.assertEqual((d["code"], d["duration_min"], d["remaining"], len(d["questions"])), ("M1", 90, 5400, 2))
+        self.assertNotIn("ans", json.dumps(d["questions"]))
+        st, r = s1.post(f"/api/practice/{d['id']}/submit", {"answers": [1, 0]})
+        self.assertEqual(st, 200, r)
+        self.assertEqual((r["score"], r["max"], r["score10"]), (1.0, 2, 5.0))
+        self.assertFalse(r["bonus"])
+        self.assertEqual(r["details"][0]["key"], 1)
+        self.assertIn("sol", r["details"][0])
+        self.assertEqual(s1.get("/api/practice")[1]["sessions"][0]["lib_id"], lid)
+        d2 = s1.post(f"/api/library/{lid}/start")[1]                                                     # làm lần 2
+        r2 = s1.post(f"/api/practice/{d2['id']}/submit", {"answers": [1, 2]})[1]
+        self.assertEqual(r2["score10"], 10.0)
+        m = {x["id"]: x for x in s1.get("/api/library/my")[1]["items"]}[lid]
+        self.assertEqual((m["attempts"], m["best10"], m["last_id"]), (2, 10.0, d2["id"]))
+        self.assertEqual(s1.get(f"/api/practice/{d['id']}")[1]["details"][0]["key"], 1)
+        it = {x["id"]: x for x in lan.get("/api/library")[1]["items"]}[lid]
+        self.assertEqual((it["attempts"], it["students"]), (2, 1))
+        # --- kết quả: đủ học sinh kể cả người chưa làm ---
+        st, R = lan.get(f"/api/library/{lid}/results")
+        self.assertEqual(st, 200, R)
+        self.assertEqual(R["title"], body["title"])
+        rows = {x["name"]: x for x in R["rows"]}
+        self.assertEqual(set(rows), {"Kho Một", "Kho Hai"})
+        a = rows["Kho Một"]
+        self.assertEqual((a["attempts"], a["best10"], a["last10"], a["class_name"], a["practice_ids"]), (2, 10.0, 10.0, "KHO1", [d2["id"], d["id"]]))
+        self.assertEqual((rows["Kho Hai"]["attempts"], rows["Kho Hai"]["best10"], rows["Kho Hai"]["practice_ids"]), (0, None, []))
+        self.assertEqual(lan.get(f"/api/students/{a['student_id']}/practice/{a['practice_ids'][0]}")[0], 200)
+        # --- show_answers = 0 ---
+        d3 = s2.post(f"/api/library/{lid2}/start")[1]
+        r3 = s2.post(f"/api/practice/{d3['id']}/submit", {"answers": [1, 2]})[1]
+        self.assertEqual(r3["score10"], 10.0)
+        self.assertNotIn("key", json.dumps(r3["details"]))
+        self.assertNotIn("sol", json.dumps(r3["details"]))
+        rv = s2.get(f"/api/practice/{d3['id']}")[1]
+        self.assertNotIn("key", json.dumps(rv["details"]))
+        self.assertNotIn("sol", json.dumps(rv["details"]))
+        self.assertEqual(rv["details"][0]["score"], 1)
+        tv = lan.get(f"/api/students/{rows['Kho Hai']['student_id']}/practice/{d3['id']}")[1]
+        self.assertEqual(tv["details"][0]["key"], 1)                                                      # giáo viên luôn xem đủ
+        # --- hẹn giờ, ẩn ---
+        now = int(time.time())
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"open_at": now + 3600})[0], 200)
+        st, e = s1.post(f"/api/library/{lid}/start")
+        self.assertEqual(st, 400, e)
+        self.assertEqual({x["id"]: x["status"] for x in s1.get("/api/library/my")[1]["items"]}[lid], "soon")
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"open_at": now - 7200, "close_at": now - 3600})[0], 200)
+        self.assertEqual(s1.post(f"/api/library/{lid}/start")[0], 400)
+        self.assertEqual({x["id"]: x["status"] for x in s1.get("/api/library/my")[1]["items"]}[lid], "closed")
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"close_at": now - 8000})[0], 400)             # đóng trước giờ mở
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"open_at": None, "close_at": None, "hidden": 1})[0], 200)
+        self.assertEqual(s1.post(f"/api/library/{lid}/start")[0], 403)
+        self.assertNotIn(lid, [x["id"] for x in s1.get("/api/library/my")[1]["items"]])
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"hidden": 0})[0], 200)
+        self.assertEqual(s1.post(f"/api/library/{lid}/start")[0], 200)
+        # --- PATCH class_ids ---
+        self.assertEqual(lan.patch(f"/api/library/{lid}", {"class_ids": [c2]})[0], 200)
+        self.assertEqual({x["id"]: x["class_ids"] for x in lan.get("/api/library")[1]["items"]}[lid], [c2])
+        self.assertEqual(s1.post(f"/api/library/{lid}/start")[0], 403)
+        self.assertEqual(other.post(f"/api/library/{lid}/start")[0], 200)
+        self.assertEqual(binh.patch(f"/api/library/{lid}", {"class_ids": [c1]})[0], 404)
+        # --- DELETE giữ lịch sử ---
+        self.assertEqual(lan.delete(f"/api/library/{lid}")[0], 200)
+        self.assertEqual(lan.get(f"/api/library/{lid}/results")[0], 404)
+        self.assertEqual(s1.post(f"/api/library/{lid}/start")[0], 403)
+        self.assertEqual(s1.get(f"/api/practice/{d['id']}")[0], 200)
+        self.assertIn(d["id"], [x["id"] for x in s1.get("/api/practice")[1]["sessions"]])
+        self.assertEqual(db.connect().execute("SELECT COUNT(*) n FROM library_classes WHERE lib_id=?", (lid,)).fetchone()["n"], 0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -191,6 +191,20 @@ CREATE TABLE IF NOT EXISTS practice(
   scheme INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_practice_st ON practice(student_id, submitted_at);
+CREATE TABLE IF NOT EXISTS library(            -- kho đề: đề cố định giáo viên mở cho lớp tự luyện
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL,
+  exam_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  grade TEXT NOT NULL DEFAULT '',
+  section TEXT NOT NULL DEFAULT '',
+  duration_min INTEGER NOT NULL DEFAULT 0,
+  open_at INTEGER, close_at INTEGER,
+  show_answers INTEGER NOT NULL DEFAULT 1,
+  hidden INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS library_classes(lib_id INTEGER NOT NULL, class_id INTEGER NOT NULL, PRIMARY KEY(lib_id, class_id));
 CREATE TABLE IF NOT EXISTS bonus_config(
   class_id INTEGER PRIMARY KEY,
   mcq INTEGER NOT NULL DEFAULT 10,
@@ -372,6 +386,10 @@ def init():
     # bài tự luyện tính điểm theo thang mới (scheme=1: điểm thật theo dạng câu) khác bài cũ (scheme=0: số câu đúng)
     if "scheme" not in [r[1] for r in con.execute("PRAGMA table_info(practice)").fetchall()]:
         con.execute("ALTER TABLE practice ADD COLUMN scheme INTEGER NOT NULL DEFAULT 0")
+    # lượt làm từ kho đề: lib_id trỏ mục kho đề (NULL = tự luyện theo chuyên đề)
+    if "lib_id" not in [r[1] for r in con.execute("PRAGMA table_info(practice)").fetchall()]:
+        con.execute("ALTER TABLE practice ADD COLUMN lib_id INTEGER")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_practice_lib ON practice(lib_id)")
     # ma trận số câu theo dạng × mức độ: mặc định của lớp và riêng từng học sinh (JSON, NULL = chưa đặt)
     for tbl in ("classes", "users"):
         if "level_matrix" not in [r[1] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()]:

@@ -215,6 +215,61 @@ async function drawPractice() {
   });
 }
 
+/* ---------- Kho đề: đề cố định do giáo viên đưa vào kho, học sinh tự làm nhiều lần ---------- */
+let libGrade = null, libQ = '';   // giữ khối đang chọn và chuỗi tìm kiếm khi vẽ lại sau lúc nộp bài
+const plain = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/\b0+(\d)/g, '$1').replace(/\s+/g, ' ');   // bỏ số 0 đứng đầu: "đề số 3" khớp "ĐỀ SỐ 03"
+const fmtLibTime = t => { const d = new Date(t * 1000), p = n => String(n).padStart(2, '0'); return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+async function drawLibrary() {
+  const host = $('#v-library');
+  if (!host.dataset.init) host.innerHTML = '<div class="card empty">Đang tải...</div>';
+  let r;
+  try { r = await api.get('/api/library/my'); } catch (e) { host.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+  host.dataset.init = '1';
+  const items = r.items || [], grades = (r.grades || []).map(String), hasAny = items.some(x => !x.grade);
+  const tabs = [...grades, ...(hasAny || !grades.length ? ['all'] : [])];
+  if (libGrade === null || !tabs.includes(libGrade)) libGrade = grades.includes(String(me.class_grade)) ? String(me.class_grade) : tabs[0] || 'all';
+  host.innerHTML = `<div class="lib">
+    <h2 class="lib-title">Kho đề</h2><p class="lib-sub">Đề do thầy cô soạn sẵn, bạn tự làm bao nhiêu lần cũng được. Nộp bài xong có điểm, đáp án và lời giải (nếu thầy cô cho xem).</p>
+    ${items.length ? `<div class="lib-tabs">${tabs.map(g => `<button type="button" data-g="${esc(g)}" class="${g === libGrade ? 'on' : ''}">${g === 'all' ? 'Tất cả' : 'Khối ' + esc(g)}</button>`).join('')}</div>
+    <input type="search" class="lib-search" id="lib-q" placeholder="Tìm đề theo tên, ví dụ: đề số 3" value="${esc(libQ)}" autocomplete="off">
+    <div id="lib-list"></div>` : '<div class="card empty">Thầy cô chưa đưa đề nào vào kho cho lớp của bạn.<br>Khi có đề mới, đề sẽ hiện ở đây.</div>'}
+    <p class="lib-note">Đề mới được thêm khi thầy cô đưa vào kho. Nếu đề đang đóng, hãy chờ đến giờ mở.</p></div>`;
+  if (!items.length) return;
+  const row = x => {
+    const st = x.status === 'open' ? '<span class="lib-pill open">Đang mở</span>' : x.status === 'soon' ? `<span class="lib-pill soon">Chưa mở${x.open_at ? ' · mở lúc ' + fmtLibTime(x.open_at) : ''}</span>` : '<span class="lib-pill closed">Đã đóng</span>';
+    const done = x.attempts ? `<span class="lib-done">Đã làm ${x.attempts} lần${x.best10 != null ? ' · cao nhất ' + fmtScore(x.best10) : ''}</span>${x.last_id ? ` <a href="#library" class="lib-rv" data-rv="${x.last_id}">Xem lại</a>` : ''}` : '';
+    return `<div class="lib-row ${x.status === 'open' ? 'can' : ''}" data-id="${x.id}"><div class="lib-name">${esc(x.title)}</div>
+      <div class="lib-meta"><span class="lib-info">${x.n_questions} câu, ${x.duration_min ? x.duration_min + ' phút' : 'không giới hạn thời gian'}</span>${done}${st}</div></div>`;
+  };
+  const drawList = () => {
+    const q = plain(libQ.trim()), box = $('#lib-list', host);
+    const shown = items.filter(x => (libGrade === 'all' || x.grade === libGrade) && (!q || plain(x.title).includes(q) || plain(x.section).includes(q)));
+    shown.sort((a, b) => (a.section || '').localeCompare(b.section || '', 'vi') || a.title.localeCompare(b.title, 'vi', {numeric: true}));   // theo nhóm, trong nhóm Đề số 01, 02, … theo thứ tự số
+    const groups = new Map(); shown.forEach(x => { const k = x.section || 'Đề luyện tập'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
+    box.innerHTML = groups.size ? [...groups].map(([k, xs]) => `<h3 class="lib-group">${esc(k)}</h3><div class="lib-card">${xs.map(row).join('')}</div>`).join('') : '<div class="card empty">Không có đề nào khớp.</div>';
+    $$('.lib-row.can', box).forEach(el => el.onclick = e => { if (e.target.closest('[data-rv]')) return; startLib(items.find(x => x.id === +el.dataset.id)); });
+    $$('[data-rv]', box).forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); reviewLib(+a.dataset.rv); });
+  };
+  $$('.lib-tabs [data-g]', host).forEach(b => b.onclick = () => { libGrade = b.dataset.g; $$('.lib-tabs [data-g]', host).forEach(x => x.classList.toggle('on', x === b)); drawList(); });
+  $('#lib-q', host).oninput = e => { libQ = e.target.value; drawList(); };
+  drawList();
+}
+async function startLib(x) {
+  if (!x) return;
+  if (!confirm(`Bắt đầu làm “${x.title}”?\n${x.n_questions} câu, ${x.duration_min ? x.duration_min + ' phút' : 'không giới hạn thời gian'}.${x.duration_min ? '\nĐồng hồ sẽ chạy ngay và không dừng lại được.' : ''}`)) return;
+  try {
+    const data = await api.post(`/api/library/${x.id}/start`, {});
+    LBX.runExam(data, {submitUrl: '/api/practice/' + data.id + '/submit', after: drawLibrary});
+  } catch (e) { toast(e.message); }
+}
+async function reviewLib(pid) {
+  try {
+    const r = await api.get('/api/practice/' + pid), rep = await reportMap('practice', pid);
+    const m = modal(`<h2>${esc(r.title)}</h2><p style="font-size:13px">Điểm: <b>${fmtScore(r.score10)}</b>/10 · đúng ${fmtScore(r.score)}/${r.max} câu · thời gian ${mmss(r.spent_sec || 0)}${r.duration_min ? ` / ${r.duration_min} phút` : ''}</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, undefined, rep)}</div>`, true);
+    attachReports(m.b, {source: 'practice', source_id: pid, questions: r.questions, details: r.details, redraw: () => { m.close(); reviewLib(pid); }});
+  } catch (e) { toast(e.message); }
+}
+
 /* ---------- Điểm của tôi: thưởng/phạt trong tháng (bài kiểm tra, luyện tập, đi muộn, bài quá hạn không làm) ---------- */
 let ptMonth = null;
 async function drawPoints() {
@@ -321,15 +376,16 @@ async function loadHelp() {
 
 $$('#stabs button').forEach(b => b.onclick = () => {
   $$('#stabs button').forEach(x => x.classList.toggle('on', x === b)); b.scrollIntoView({block: 'nearest', inline: 'nearest'});   // điện thoại: hàng tab vuốt ngang
-  $('#v-assigned').hidden = b.dataset.t !== 'assigned'; $('#v-practice').hidden = b.dataset.t !== 'practice'; $('#v-points').hidden = b.dataset.t !== 'points'; $('#v-help').hidden = b.dataset.t !== 'help';
+  $('#v-assigned').hidden = b.dataset.t !== 'assigned'; $('#v-practice').hidden = b.dataset.t !== 'practice'; $('#v-library').hidden = b.dataset.t !== 'library'; $('#v-points').hidden = b.dataset.t !== 'points'; $('#v-help').hidden = b.dataset.t !== 'help';
   if (b.dataset.t === 'practice') drawPractice();
+  if (b.dataset.t === 'library') drawLibrary();
   if (b.dataset.t === 'points') drawPoints();
   if (b.dataset.t === 'help') drawHelp();
 });
 
 draw();
 api.get('/api/help').then(r => { const tb = $('#stabs [data-t="help"]'); if (tb && r.unseen) tb.textContent = `🙋 Hỏi bài (${r.unseen} trả lời mới)`; }).catch(() => {});
-const hashTab = () => { const t = location.hash.slice(1); if (t === 'practice' || t === 'points' || t === 'help') { const b = $('#stabs [data-t="' + t + '"]'); if (b) b.click(); } };
+const hashTab = () => { const t = location.hash.slice(1); if (t === 'practice' || t === 'library' || t === 'points' || t === 'help') { const b = $('#stabs [data-t="' + t + '"]'); if (b) b.click(); } };
 hashTab();
 window.addEventListener('hashchange', hashTab);
 })();

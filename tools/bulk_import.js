@@ -44,18 +44,21 @@ const cleanup = [];
 process.on('exit', () => cleanup.forEach(f => { try { f(); } catch (e) { /* bỏ qua */ } }));
 
 // ---------- máy chủ tạm (--local) ----------
+const freePort = () => new Promise((res, rej) => { const s = require('net').createServer(); s.once('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 async function startLocal() {
   // dữ liệu thử giữ nguyên giữa các lần chạy (để thử cả chuỗi import → sheets → apply); nằm ở thư mục tạm, KHÔNG nằm trong dự án
   const dir = path.join(os.tmpdir(), 'lbai_bulk_local'), pwFile = path.join(dir, 'pw'), fresh = !fs.existsSync(pwFile);
   fs.mkdirSync(path.join(dir, 'data'), {recursive: true});
   if (fresh) fs.writeFileSync(pwFile, 'Aa1-' + crypto.randomBytes(9).toString('base64url'));
-  const port = 5300 + Math.floor(Math.random() * 300);
+  const port = await freePort();   // cổng do hệ điều hành cấp: không rơi vào dải cổng Windows giữ chỗ (netsh int ipv4 show excludedportrange)
   const env = {...process.env, LBAI_DATA: path.join(dir, 'data'), LBAI_PORT: String(port), LBAI_QUIET: '1', LBAI_NO_BROWSER: '1'};
   Object.keys(env).filter(k => k.startsWith('LBAI_BACKUP')).forEach(k => delete env[k]);   // chế độ thử không bao giờ chạm kho sao lưu thật
   const srv = spawn('python', ['-m', 'server'], {cwd: ROOT, env, stdio: 'ignore'});
   cleanup.push(() => srv.kill());
   BASE = `http://localhost:${port}`; USER = 'giaovien'; PASS = fs.readFileSync(pwFile, 'utf8');
-  for (let i = 0; i < 80; i++) { try { await fetch(BASE + '/api/status'); break; } catch (e) { await sleep(250); } }
+  let up = false;
+  for (let i = 0; i < 80 && !up; i++) { try { up = (await fetch(BASE + '/api/status')).ok; } catch (e) { /* chưa sẵn sàng */ } if (!up) await sleep(250); }
+  if (!up) die('máy chủ tạm không khởi động ở cổng ' + port + '.');
   if (fresh) {
     const r = await fetch(BASE + '/api/setup', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'fetch'}, body: JSON.stringify({name: 'GV thử', username: USER, password: PASS})});
     if (!r.ok) die('không tạo được tài khoản thử: ' + r.status);
@@ -92,7 +95,7 @@ function needCreds() {
 async function browser() {
   const chromePath = process.env.CHROME_PATH || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe'].find(fs.existsSync);
   if (!chromePath) die('không tìm thấy Chrome (đặt biến CHROME_PATH).');
-  const dp = 10100 + Math.floor(Math.random() * 800), ud = fs.mkdtempSync(path.join(os.tmpdir(), 'lbai_chr_'));
+  const dp = await freePort(), ud =fs.mkdtempSync(path.join(os.tmpdir(), 'lbai_chr_'));
   const ch = spawn(chromePath, ['--headless=new', '--disable-gpu', '--no-first-run', '--remote-debugging-port=' + dp, '--user-data-dir=' + ud, '--window-size=1300,1000', 'about:blank'], {stdio: 'ignore'});
   cleanup.push(() => ch.kill());
   let tabs;

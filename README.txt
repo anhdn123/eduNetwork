@@ -327,6 +327,19 @@ Lấy đề từ trang web (AI Copilot → “🌐 Lấy đề từ trang web”
 - An toàn: chỉ http/https cổng 80/443; chặn địa chỉ nội bộ (localhost, 10.x, 172.16–31.x, 192.168.x, 169.254.x, mạng riêng của Fly…) và kiểm lại sau mỗi lần chuyển hướng (server/webfetch.py); tối đa 3 MB/trang, 40 trang/10 phút mỗi giáo viên. Không gửi cookie hay thông tin người dùng tới trang nguồn; không dùng dịch vụ trung gian bên thứ ba.
 - Nội dung đề thuộc bản quyền của trang nguồn: chỉ lấy đề được phép dùng cho lớp học của mình.
 
+Kho đề (đề cố định giáo viên mở cho lớp tự luyện)
+- Giáo viên: ở trang tạo đề bấm "📚 Đưa vào kho đề…" (đưa các mã đề đang soạn), hoặc ở trang Quản lý, tab "📚 Kho đề" bấm "＋ Thêm từ đề đã giao". Mỗi đề có: tên, khối, nhóm hiển thị (ví dụ "Kiểm tra định kỳ"), thời gian (0 = không giới hạn), giờ mở / đóng (tùy chọn), cho xem đáp án & lời giải hay không, và các lớp được xem. Tab Kho đề có Sửa, Ẩn/Hiện, Xóa và "Kết quả" (từng học sinh: số lần làm, điểm cao nhất, gần nhất; bấm số lần để xem bài gần nhất và sửa đáp án như bài tự luyện).
+- Học sinh: tab "📚 Kho đề" ở trang Bài của tôi — chọn khối, tìm theo tên (bỏ dấu, "đề số 3" khớp "Đề số 03"), đề xếp theo nhóm; bấm đề đang mở để làm trên giao diện làm bài online, làm bao nhiêu lần cũng được, mỗi lần bốc ngẫu nhiên một mã đề. Nộp xong có điểm thang 10, đáp án và lời giải (nếu giáo viên cho xem); "Xem lại" bài gần nhất.
+- Lượt làm lưu trong bảng practice (cột lib_id) nên hiện trong lịch sử tự luyện; KHÔNG cộng điểm thưởng (tránh làm lại một đề để lấy điểm); không bật giám sát chống gian lận. Xóa đề khỏi kho không xóa lịch sử đã làm.
+- Máy chủ: bảng library + library_classes; API /api/library (giáo viên: GET/POST, PATCH/DELETE /<id>, /<id>/results, /exams) và /api/library/my, /api/library/<id>/start (học sinh, chỉ đề của lớp mình, không ẩn, đang trong giờ mở).
+
+Giao diện làm bài online (public/app.js runExam, CSS .xm-*/.xs-* trong theme.css)
+- Toàn màn hình: thanh trên ghi "Tên, lớp — tên bài · mã đề", số vi phạm (khi bật giám sát) và đồng hồ đếm ngược (đổi màu và nhấp nháy ở phút cuối).
+- Câu hỏi chia theo Phần I (trắc nghiệm nhiều phương án), Phần II (đúng/sai), Phần III (trả lời ngắn), Phần IV (tự luận), đánh số lại từ Câu 1 trong mỗi phần; phương án dạng thẻ có chữ cái khoanh tròn.
+- Cột phải "Phiếu trả lời": ô tô theo từng câu (bấm ô để chọn trắc nghiệm, bấm số câu để cuộn tới câu), "Đã trả lời x/y câu", nút "Nộp bài". Trên điện thoại phiếu ẩn sau nút "Phiếu trả lời" ở đáy màn hình và trượt lên khi bấm.
+- Hình mờ chéo tên, lớp, tên đăng nhập của học sinh phủ trên đề để ảnh chụp/ảnh quay lộ ra người làm.
+- Công thức nhập dạng LaTeX chưa được hiển thị thành ký hiệu toán; câu hỏi hiện theo chữ/ảnh như trong ngân hàng.
+
 Chống gian lận khi làm bài online (giám sát)
 - Khi giao bài: mục "🛡 Chống gian lận khi làm online" — bật giám sát (mặc định bật) và "Tự nộp bài khi vi phạm N lần" (0 = chỉ ghi lại). Bật/tắt lại ở tab "Bài đã giao" (ô 🛡 Giám sát); đổi N qua PATCH /api/assignments/<id> {proctor, proctor_max}.
 - Học sinh được báo trước khi bắt đầu. Trong lúc làm, trình duyệt ghi nhận: rời trang bài làm (chuyển tab, mở ứng dụng khác — visibilitychange), chuyển sang cửa sổ khác (mất focus > 0,7 giây, cả khi mở công cụ chụp màn hình Win+Shift+S), phím Print Screen / Cmd+Shift+3/4/5, sao chép / cắt nội dung đề (bị chặn), dán vào bài làm (bị chặn), thoát toàn màn hình (nút "⛶ Làm bài toàn màn hình" trên máy tính / Android), mở cùng bài ở 2 tab, mở lại bài ở tab / thiết bị khác (chỉ ghi, không tính vi phạm). Đề bị làm mờ khi rời trang; mỗi lần vi phạm học sinh thấy cảnh báo và số lần; đủ N lần thì bài tự nộp.

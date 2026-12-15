@@ -3,8 +3,10 @@ const {spawn} = require('child_process');
 for (const k of Object.keys(process.env)) if (k.startsWith('LBAI_BACKUP')) delete process.env[k];   // không bao giờ dùng kho sao lưu thật khi chạy thử
 const fs = require('fs'), os = require('os'), path = require('path');
 const ROOT = path.resolve(__dirname, '..'), SP = fs.mkdtempSync(path.join(os.tmpdir(), 'lbai_e2e_shots_'));
-const PORT = 5700 + Math.floor(Math.random() * 200), DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'lbai_e2e_'));
-const BASE = `http://localhost:${PORT}`;
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'lbai_e2e_'));
+// Cổng do hệ điều hành cấp (cổng 0) để không rơi vào dải cổng Windows/Hyper-V giữ chỗ (netsh int ipv4 show excludedportrange) — dải này đổi theo máy và theo lần khởi động
+const freePort = () => new Promise((res, rej) => { const s = require('net').createServer(); s.once('error', rej); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+let PORT, BASE, AI_PORT, DP, server, chrome, serverErr = '', chromeErr = '';
 const rnd = () => 'Aa1-' + require('crypto').randomBytes(9).toString('base64url');   // mật khẩu thử nghiệm sinh ngẫu nhiên, không ghi cứng
 const ADMIN_PW = rnd(), STUDENT_PW = rnd();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -13,7 +15,7 @@ let fails = 0; const check = (name, ok, extra) => { if (!ok) fails++; log((ok ? 
 
 // Dịch vụ Gemini GIẢ cho kiểm thử tính năng AI giải đáp án (không tốn quota, không cần khóa thật; khóa là chuỗi ngẫu nhiên chỉ dùng với server giả)
 for (const k of Object.keys(process.env)) if (/^(ANTHROPIC_|GEMINI_|LBAI_AI_)/.test(k)) delete process.env[k];   // không kế thừa khóa AI thật của máy
-const AI_PORT = 5300 + Math.floor(Math.random() * 300), AI_KEY = require('crypto').randomBytes(16).toString('hex');
+const AI_KEY = require('crypto').randomBytes(16).toString('hex');
 const fakeAi = require('http').createServer((req, res) => {
   let b = ''; req.on('data', d => b += d); req.on('end', () => {
     const body = JSON.parse(b || '{}'), tx = (body.contents[0].parts || []).filter(x => x.text).map(x => x.text);
@@ -23,17 +25,22 @@ const fakeAi = require('http').createServer((req, res) => {
     const out = JSON.stringify(ok ? {candidates: [{finishReason: 'STOP', content: {role: 'model', parts: [{text: JSON.stringify({answers: ids.map((id, i) => ({id, answer: T[kinds[i]][0], confidence: T[kinds[i]][1], note: T[kinds[i]][2]}))})}]}}]} : {error: {code: 403, message: 'bad key'}});
     res.writeHead(ok ? 200 : 403, {'Content-Type': 'application/json'}); res.end(out);
   });
-}).listen(AI_PORT, '127.0.0.1');
-const server = spawn('python', ['-m', 'server'], {cwd: ROOT, env: {...process.env, GEMINI_API_KEY: AI_KEY, GEMINI_BASE_URL: `http://127.0.0.1:${AI_PORT}`, LBAI_DATA: DATA, LBAI_PORT: String(PORT), LBAI_QUIET: '1', LBAI_NO_BROWSER: '1', PYTHONUTF8: '1'}, stdio: ['ignore', 'pipe', 'pipe']});
-let serverErr = ''; server.stderr.on('data', d => serverErr += d); server.stdout.on('data', () => {});
-const DP = 10100 + Math.floor(Math.random() * 800);   // tránh các dải cổng Windows giữ chỗ (netsh int ipv4 show excludedportrange)
-const chrome = spawn(process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--remote-debugging-port=' + DP, '--user-data-dir=' + path.join(DATA, 'chrome'), '--window-size=1300,1700', 'about:blank'], {stdio: ['ignore', 'pipe', 'pipe']});
-let chromeErr = ''; chrome.stderr.on('data', d => chromeErr += d); chrome.stdout.on('data', () => {});
-setTimeout(() => { console.log('TIMEOUT toàn bộ kịch bản (300s)'); cleanup(); process.exit(2); }, 300000);
-const cleanup = () => { try { chrome.kill(); } catch (e) { } try { server.kill(); } catch (e) { } try { fakeAi.close(); } catch (e) { } };
+});
+setTimeout(() => { console.log('TIMEOUT toàn bộ kịch bản (480s)'); cleanup(); process.exit(2); }, 480000);
+const cleanup = () => { try { chrome && chrome.kill(); } catch (e) { } try { server && server.kill(); } catch (e) { } try { fakeAi.close(); } catch (e) { } };
 process.on('exit', cleanup);
 
 (async () => {
+  await new Promise((res, rej) => { fakeAi.once('error', rej); fakeAi.listen(0, '127.0.0.1', res); });
+  AI_PORT = fakeAi.address().port; PORT = await freePort(); DP = await freePort(); BASE = `http://localhost:${PORT}`;
+  server = spawn('python', ['-m', 'server'], {cwd: ROOT, env: {...process.env, GEMINI_API_KEY: AI_KEY, GEMINI_BASE_URL: `http://127.0.0.1:${AI_PORT}`, LBAI_DATA: DATA, LBAI_PORT: String(PORT), LBAI_QUIET: '1', LBAI_NO_BROWSER: '1', PYTHONUTF8: '1'}, stdio: ['ignore', 'pipe', 'pipe']});
+  server.stderr.on('data', d => serverErr += d); server.stdout.on('data', () => {});
+  chrome = spawn(process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--remote-debugging-port=' + DP, '--user-data-dir=' + path.join(DATA, 'chrome'), '--window-size=1300,1700', 'about:blank'], {stdio: ['ignore', 'pipe', 'pipe']});
+  chrome.stderr.on('data', d => chromeErr += d); chrome.stdout.on('data', () => {});
+  // chờ máy chủ thật sự nhận kết nối rồi mới mở trang (trước đây mở ngay → máy chủ khởi động chậm thì trang lỗi, bước đầu hết giờ)
+  let up = false;
+  for (let i = 0; i < 150 && !up; i++) { try { up = (await fetch(BASE + '/api/status')).ok; } catch (e) { } if (!up) await sleep(200); }
+  if (!up) { console.log('Máy chủ không khởi động ở cổng ' + PORT + '. stderr:', serverErr.slice(0, 1200)); process.exit(3); }
   let tabs;
   for (let i = 0; i < 150; i++) { try { tabs = await (await fetch(`http://127.0.0.1:${DP}/json`)).json(); if (tabs.length) break; } catch (e) { } await sleep(300); }
   if (!tabs) { console.log('Chrome không khởi động. stderr:', chromeErr.slice(0, 1200), '| server stderr:', serverErr.slice(0, 600)); process.exit(3); }
@@ -41,7 +48,8 @@ process.on('exit', cleanup);
   let id = 0; const pend = {}; ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pend[d.id]) pend[d.id](d); };
   const send = (method, params = {}) => new Promise(r => { const i = ++id; pend[i] = r; ws.send(JSON.stringify({id: i, method, params})); });
   const ev = async ex => { const r = await send('Runtime.evaluate', {expression: ex, returnByValue: true, awaitPromise: true}); if (r.result.exceptionDetails) throw new Error('JS: ' + JSON.stringify(r.result.exceptionDetails.exception && r.result.exceptionDetails.exception.description || r.result.exceptionDetails.text)); return r.result.result.value; };
-  const waitFor = async (ex, t = 12, what) => { for (let i = 0; i < t * 5; i++) { try { if (await ev(ex)) return true; } catch (e) { } await sleep(200); } throw new Error('Hết giờ chờ: ' + (what || ex)); };
+  // chờ theo đồng hồ thật, tối thiểu 20 giây: máy đang bận (chạy song song kiểm thử khác) thì trang tải chậm — chỉ làm chậm lúc thật sự hỏng, không đổi kết quả
+  const waitFor = async (ex, t = 12, what) => { const end = Date.now() + Math.max(t, 20) * 1000; for (;;) { try { if (await ev(ex)) return true; } catch (e) { } if (Date.now() > end) break; await sleep(200); } throw new Error('Hết giờ chờ: ' + (what || ex)); };
   const nav = async url => { await send('Page.navigate', {url: BASE + '/' + url}); await sleep(300); await waitFor("document.readyState==='complete'", 15, 'tải ' + url); await sleep(500); await ev('window.confirm=()=>true;window.alert=()=>{};window.prompt=()=>null;window.print=()=>{window.__print=(document.getElementById("lb-print")||{}).innerHTML||"";}'); };
   const shot = async n => { const s = await send('Page.captureScreenshot', {format: 'png'}); fs.writeFileSync(path.join(SP, n + '.png'), Buffer.from(s.result.data, 'base64')); };
   const click = sel => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) throw new Error('không thấy ${sel.replace(/'/g, '')}'); e.click(); return 1})()`);

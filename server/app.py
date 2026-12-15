@@ -1987,6 +1987,14 @@ def own_practice(c, pid):
     return p
 
 
+def lib_hides_answers(con, p):
+    """Lượt làm này thuộc mục kho đề còn tồn tại và giáo viên không cho xem đáp án / lời giải."""
+    if not p["lib_id"]:
+        return False
+    r = con.execute("SELECT show_answers FROM library WHERE id=?", (p["lib_id"],)).fetchone()
+    return bool(r) and not r["show_answers"]
+
+
 @route("POST", r"/api/practice/(\d+)/submit", ("student",))
 def r_practice_submit(c):
     p = own_practice(c, int(c.p[0]))
@@ -2001,7 +2009,13 @@ def r_practice_submit(c):
     now = db.now()
     c.con.execute("UPDATE practice SET answers=?, score=?, max_score=?, details=?, submitted_at=? WHERE id=?",
                   (json.dumps(answers, ensure_ascii=False), sc, mx, json.dumps(details, ensure_ascii=False), now, p["id"]))
-    bonus = award_bonus(c.con, c.user, p["id"], qs, details, now)
+    lib = lib_hides_answers(c.con, p)
+    if p["lib_id"]:
+        bonus = None   # lượt làm kho đề không cộng điểm thưởng (tránh làm đi làm lại một đề để lấy điểm)
+    else:
+        bonus = award_bonus(c.con, c.user, p["id"], qs, details, now)
+    if lib:
+        details = grading.hide_details(details)
     spent = max(0, now - p["started_at"])
     return {"score": sc, "max": mx, "score10": score10(sc, mx), "late": False, "essay": 0, "details": details,
             "questions": [grading.sanitize_question(q) for q in qs], "bonus": bonus,
@@ -2014,7 +2028,8 @@ def practice_sessions(con, student_id):
                        "WHERE p.student_id=? AND p.submitted_at IS NOT NULL ORDER BY p.id DESC LIMIT 100", (student_id,)).fetchall()
     out = [{"id": r["id"], "title": r["title"], "topics": json.loads(r["topics"] or "[]"), "score": r["score"], "max": r["max_score"],
             "score10": score10(r["score"], r["max_score"]), "at": r["submitted_at"], "bonus": r["bonus"] or 0,
-            "points": r["scheme"] == 1, "spent_sec": max(0, r["submitted_at"] - r["started_at"]), "duration_min": r["duration_min"]} for r in rows]
+            "points": r["scheme"] == 1, "spent_sec": max(0, r["submitted_at"] - r["started_at"]), "duration_min": r["duration_min"],
+            "lib_id": r["lib_id"]} for r in rows]
     vals = [x["score10"] for x in out if x["score10"] is not None]
     return {"sessions": out, "avg": round(sum(vals) / len(vals), 2) if vals else None}
 
@@ -2022,13 +2037,16 @@ def practice_sessions(con, student_id):
 SRC_META = ("id", "src", "srcFile", "page", "keyFile", "solPage")   # nguồn câu hỏi (file import gốc, số trang) — chỉ giáo viên xem
 
 
-def practice_review(p, teacher=False):
+def practice_review(p, teacher=False, con=None):
     if not p["submitted_at"]:
         raise ApiError(400, "Bài chưa nộp")
     qs = json.loads(p["questions"])
     view = (lambda q: {**grading.sanitize_question(q), **{k: q[k] for k in SRC_META if k in q}}) if teacher else grading.sanitize_question
+    details = json.loads(p["details"])
+    if not teacher and lib_hides_answers(con, p):
+        details = grading.hide_details(details)
     return {"title": p["title"], "score": p["score"], "max": p["max_score"], "score10": score10(p["score"], p["max_score"]),
-            "details": json.loads(p["details"]), "questions": [view(q) for q in qs], "answers": json.loads(p["answers"] or "[]"),
+            "details": details, "questions": [view(q) for q in qs], "answers": json.loads(p["answers"] or "[]"),
             "points": p["scheme"] == 1, "spent_sec": max(0, p["submitted_at"] - p["started_at"]), "duration_min": p["duration_min"]}
 
 
@@ -2039,7 +2057,7 @@ def r_practice_list(c):
 
 @route("GET", r"/api/practice/(\d+)", ("student",))
 def r_practice_review(c):
-    return practice_review(own_practice(c, int(c.p[0])))
+    return practice_review(own_practice(c, int(c.p[0])), con=c.con)
 
 
 # giáo viên (của lớp đó) xem kết quả tự luyện tập của học sinh
@@ -2106,6 +2124,245 @@ def _same_key(q, new) -> bool:
 def practice_stats(con, student_id):
     r = con.execute("SELECT COUNT(*) n, AVG(score*10.0/NULLIF(max_score,0)) a FROM practice WHERE student_id=? AND submitted_at IS NOT NULL", (student_id,)).fetchone()
     return {"n": r["n"], "avg": round(r["a"], 2) if r["a"] is not None else None}
+
+
+# ---------- kho đề: đề cố định giáo viên mở cho lớp tự luyện (lượt làm lưu trong bảng practice với lib_id) ----------
+def need_ts(body, key):
+    """Mốc thời gian (epoch giây); thiếu / rỗng / 0 / null = không hẹn."""
+    v = body.get(key)
+    if v is None or v == "" or v == 0:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or v > 4102444800:
+        raise ApiError(400, f"Trường “{key}” không phải mốc thời gian hợp lệ")
+    return int(v)
+
+
+def get_lib(con, user, lid):
+    r = con.execute("SELECT * FROM library WHERE id=?", (lid,)).fetchone()
+    if not r or (user["role"] != "admin" and r["owner_id"] != user["id"]):
+        raise ApiError(404, "Không tìm thấy đề trong kho")
+    return r
+
+
+def lib_grade(body, key="grade"):
+    g = need_str(body, key, 4, False)
+    if g and g not in ("6", "7", "8", "9", "10", "11", "12"):
+        raise ApiError(400, "Khối phải từ 6 đến 12")
+    return g
+
+
+def lib_class_ids(con, user, body):
+    ids = body.get("class_ids")
+    if not isinstance(ids, list) or len(ids) > 100:
+        raise ApiError(400, "Hãy chọn các lớp được xem đề")
+    out = []
+    for i in ids:
+        if isinstance(i, bool) or not isinstance(i, int):
+            raise ApiError(400, "Mã lớp không hợp lệ")
+        get_class(con, user, i)
+        if i not in out:
+            out.append(i)
+    return out
+
+
+def lib_counts(variations_json):
+    try:
+        vs = json.loads(variations_json or "[]")
+        return (len(vs[0]["questions"]) if vs else 0), len(vs)
+    except (ValueError, KeyError, TypeError, IndexError):
+        return 0, 0
+
+
+def lib_set_classes(con, lid, ids):
+    con.execute("DELETE FROM library_classes WHERE lib_id=?", (lid,))
+    for i in ids:
+        con.execute("INSERT OR IGNORE INTO library_classes(lib_id,class_id) VALUES(?,?)", (lid, i))
+
+
+@route("GET", "/api/library", TEACHER_ROLES)
+def r_library_list(c):
+    u, con = c.user, c.con
+    rows = con.execute("SELECT l.*, e.variations FROM library l LEFT JOIN exams e ON e.id=l.exam_id" +
+                       ("" if u["role"] == "admin" else " WHERE l.owner_id=?") + " ORDER BY l.id DESC",
+                       () if u["role"] == "admin" else (u["id"],)).fetchall()
+    out = []
+    for l in rows:
+        cls = con.execute("SELECT k.id, k.name FROM library_classes lc JOIN classes k ON k.id=lc.class_id WHERE lc.lib_id=? ORDER BY k.name", (l["id"],)).fetchall()
+        st = con.execute("SELECT COUNT(*) n, COUNT(DISTINCT student_id) s FROM practice WHERE lib_id=? AND submitted_at IS NOT NULL", (l["id"],)).fetchone()
+        nq, nv = lib_counts(l["variations"])
+        out.append({"id": l["id"], "title": l["title"], "grade": l["grade"], "section": l["section"], "duration_min": l["duration_min"],
+                    "open_at": l["open_at"], "close_at": l["close_at"], "show_answers": l["show_answers"], "hidden": l["hidden"],
+                    "n_questions": nq, "n_variations": nv, "class_ids": [k["id"] for k in cls], "classes": [{"id": k["id"], "name": k["name"]} for k in cls],
+                    "attempts": st["n"], "students": st["s"], "created_at": l["created_at"]})
+    return {"items": out}
+
+
+@route("GET", "/api/library/exams", TEACHER_ROLES)
+def r_library_exams(c):
+    u = c.user
+    rows = c.con.execute("SELECT id, title, variations, created_at FROM exams" + ("" if u["role"] == "admin" else " WHERE owner_id=?") +
+                         " ORDER BY id DESC LIMIT 200", () if u["role"] == "admin" else (u["id"],)).fetchall()
+    out = []
+    for e in rows:
+        nq, nv = lib_counts(e["variations"])
+        out.append({"id": e["id"], "title": e["title"], "n_questions": nq, "n_variations": nv, "created_at": e["created_at"]})
+    return {"exams": out}
+
+
+@route("POST", "/api/library", TEACHER_ROLES)
+def r_library_new(c):
+    b, con = c.body, c.con
+    title = need_str(b, "title", 150)
+    grade = lib_grade(b)
+    section = need_str(b, "section", 80, False)
+    dur = need_int(b, "duration_min", 0, 300, 0)
+    open_at, close_at = need_ts(b, "open_at"), need_ts(b, "close_at")
+    if open_at and close_at and close_at <= open_at:
+        raise ApiError(400, "Giờ đóng phải sau giờ mở")
+    show = 0 if b.get("show_answers") in (False, 0) and b.get("show_answers") is not None else 1
+    ids = lib_class_ids(con, c.user, b)
+    if b.get("exam_id") is not None:
+        eid = b["exam_id"]
+        if isinstance(eid, bool) or not isinstance(eid, int):
+            raise ApiError(400, "Mã đề không hợp lệ")
+        e = con.execute("SELECT id, owner_id FROM exams WHERE id=?", (eid,)).fetchone()
+        if not e or (c.user["role"] != "admin" and e["owner_id"] != c.user["id"]):
+            raise ApiError(404, "Không tìm thấy đề")
+    else:
+        ex = b.get("exam")
+        if not isinstance(ex, dict):
+            raise ApiError(400, "Thiếu đề: gửi “exam” hoặc “exam_id”")
+        vs = check_variations(ex.get("variations"))
+        eid = con.execute("INSERT INTO exams(owner_id,title,subject,grade,topic,variations,created_at) VALUES(?,?,?,?,?,?,?)",
+                          (c.user["id"], title, str(ex.get("subject") or "")[:60], str(ex.get("grade") or "")[:4], str(ex.get("topic") or "")[:200],
+                           json.dumps(vs, ensure_ascii=False), db.now())).lastrowid
+    lid = con.execute("INSERT INTO library(owner_id,exam_id,title,grade,section,duration_min,open_at,close_at,show_answers,hidden,created_at) VALUES(?,?,?,?,?,?,?,?,?,0,?)",
+                      (c.user["id"], eid, title, grade, section, dur, open_at, close_at, show, db.now())).lastrowid
+    lib_set_classes(con, lid, ids)
+    audit(con, c.user["id"], "library_new", f"{title} → {len(ids)} lớp")
+    return {"id": lid}
+
+
+@route("PATCH", r"/api/library/(\d+)", TEACHER_ROLES)
+def r_library_patch(c):
+    l, b, con = get_lib(c.con, c.user, int(c.p[0])), c.body, c.con
+    sets = {}
+    if "title" in b:
+        sets["title"] = need_str(b, "title", 150)
+    if "grade" in b:
+        sets["grade"] = lib_grade(b)
+    if "section" in b:
+        sets["section"] = need_str(b, "section", 80, False)
+    if "duration_min" in b:
+        sets["duration_min"] = need_int(b, "duration_min", 0, 300)
+    for k in ("open_at", "close_at"):
+        if k in b:
+            sets[k] = need_ts(b, k)
+    for k in ("show_answers", "hidden"):
+        if k in b:
+            if not isinstance(b[k], (bool, int)) or b[k] not in (0, 1):
+                raise ApiError(400, f"Trường “{k}” không hợp lệ")
+            sets[k] = int(b[k])
+    o, cl = sets.get("open_at", l["open_at"]), sets.get("close_at", l["close_at"])
+    if o and cl and cl <= o:
+        raise ApiError(400, "Giờ đóng phải sau giờ mở")
+    ids = lib_class_ids(con, c.user, b) if "class_ids" in b else None
+    if sets:
+        con.execute("UPDATE library SET " + ",".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), l["id"]))
+    if ids is not None:
+        lib_set_classes(con, l["id"], ids)
+    audit(con, c.user["id"], "library_edit", f"{sets.get('title', l['title'])} (#{l['id']})")
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/library/(\d+)", TEACHER_ROLES)
+def r_library_delete(c):
+    l = get_lib(c.con, c.user, int(c.p[0]))
+    c.con.execute("DELETE FROM library_classes WHERE lib_id=?", (l["id"],))
+    c.con.execute("DELETE FROM library WHERE id=?", (l["id"],))   # các lượt practice cũ giữ nguyên (đã lưu bản sao câu hỏi)
+    audit(c.con, c.user["id"], "library_delete", f"{l['title']} (#{l['id']})")
+    return {"ok": True}
+
+
+@route("GET", r"/api/library/(\d+)/results", TEACHER_ROLES)
+def r_library_results(c):
+    l, con = get_lib(c.con, c.user, int(c.p[0])), c.con
+    studs = con.execute("SELECT u.id, u.name, u.username, k.name cname FROM users u JOIN classes k ON k.id=u.class_id "
+                        "WHERE u.role='student' AND u.active=1 AND u.class_id IN (SELECT class_id FROM library_classes WHERE lib_id=?) "
+                        "ORDER BY k.name, u.name", (l["id"],)).fetchall()
+    by = {}
+    for p in con.execute("SELECT id, student_id, score, max_score, submitted_at FROM practice WHERE lib_id=? AND submitted_at IS NOT NULL ORDER BY id DESC", (l["id"],)).fetchall():
+        by.setdefault(p["student_id"], []).append(p)
+    rows = []
+    for s in studs:
+        ps = by.get(s["id"], [])
+        sc = [score10(p["score"], p["max_score"]) for p in ps]
+        sc = [x for x in sc if x is not None]
+        rows.append({"student_id": s["id"], "name": s["name"], "username": s["username"], "class_name": s["cname"], "attempts": len(ps),
+                     "best10": max(sc) if sc else None, "last10": score10(ps[0]["score"], ps[0]["max_score"]) if ps else None,
+                     "last_at": ps[0]["submitted_at"] if ps else None, "practice_ids": [p["id"] for p in ps]})
+    return {"title": l["title"], "rows": rows}
+
+
+def lib_status(l, now):
+    if l["open_at"] and now < l["open_at"]:
+        return "soon"
+    if l["close_at"] and now >= l["close_at"]:
+        return "closed"
+    return "open"
+
+
+def my_lib(c, lid):
+    """Mục kho đề mà học sinh được làm; 403 nếu không thuộc lớp của mình hoặc đang ẩn."""
+    cls = my_class(c)
+    l = c.con.execute("SELECT l.*, e.variations FROM library l JOIN library_classes lc ON lc.lib_id=l.id AND lc.class_id=? "
+                      "LEFT JOIN exams e ON e.id=l.exam_id WHERE l.id=?", (cls["id"], lid)).fetchone()
+    if not l or l["hidden"]:
+        raise ApiError(403, "Đề này không dành cho lớp của bạn")
+    return l
+
+
+@route("GET", "/api/library/my", ("student",))
+def r_library_my(c):
+    cls = my_class(c)
+    now = db.now()
+    rows = c.con.execute("SELECT l.*, e.variations FROM library l JOIN library_classes lc ON lc.lib_id=l.id AND lc.class_id=? "
+                         "LEFT JOIN exams e ON e.id=l.exam_id WHERE l.hidden=0 ORDER BY l.section, l.id DESC", (cls["id"],)).fetchall()
+    items, grades = [], set()
+    for l in rows:
+        ps = c.con.execute("SELECT id, score, max_score FROM practice WHERE lib_id=? AND student_id=? AND submitted_at IS NOT NULL ORDER BY id DESC", (l["id"], c.user["id"])).fetchall()
+        sc = [x for x in (score10(p["score"], p["max_score"]) for p in ps) if x is not None]
+        if l["grade"]:
+            grades.add(l["grade"])
+        items.append({"id": l["id"], "title": l["title"], "grade": l["grade"], "section": l["section"], "n_questions": lib_counts(l["variations"])[0],
+                      "duration_min": l["duration_min"], "status": lib_status(l, now), "open_at": l["open_at"], "close_at": l["close_at"],
+                      "attempts": len(ps), "best10": max(sc) if sc else None, "last_id": ps[0]["id"] if ps else None})
+    return {"grades": sorted(grades, key=int), "items": items}
+
+
+@route("POST", r"/api/library/(\d+)/start", ("student",))
+def r_library_start(c):
+    l = my_lib(c, int(c.p[0]))
+    st = lib_status(l, db.now())
+    if st == "soon":
+        raise ApiError(400, "Đề này chưa đến giờ mở")
+    if st == "closed":
+        raise ApiError(400, "Đề này đã đóng")
+    try:
+        vs = json.loads(l["variations"] or "[]")
+    except ValueError:
+        vs = []
+    if not vs:
+        raise ApiError(400, "Đề này chưa có câu hỏi")
+    v = random.choice(vs)
+    qs = v["questions"]
+    code = str(v.get("code") or "Kho đề")
+    dur = l["duration_min"]
+    now = db.now()
+    cur = c.con.execute("INSERT INTO practice(student_id,title,topics,questions,duration_min,started_at,scheme,lib_id) VALUES(?,?,?,?,?,?,0,?)",
+                        (c.user["id"], l["title"][:200], "[]", json.dumps(qs, ensure_ascii=False), dur, now, l["id"]))
+    return {"id": cur.lastrowid, "title": l["title"], "code": code, "duration_min": dur, "remaining": dur * 60,
+            "questions": [grading.sanitize_question(q) for q in qs]}
 
 
 # ---------- điểm cộng tự luyện tập ----------
