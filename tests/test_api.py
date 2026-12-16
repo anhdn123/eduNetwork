@@ -3132,6 +3132,35 @@ class ApiTest(unittest.TestCase):
         con.close()
         self.assertTrue({"ref_pin", "ref_suggest", "ref_review", "ref_delete"} <= acts)
 
+    def test_zz_countdown(self):
+        """Đồng hồ đếm ngược kỳ thi: mặc định, ai đăng nhập cũng xem được, chỉ admin sửa, kiểm tra dữ liệu vào."""
+        admin, lan = self.C(), self.C()
+        admin.post("/api/login", {"username": "admin", "password": ADMIN_PW})
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        cid = lan.post("/api/classes", {"name": "CD", "grade": "9"})[1]["id"]
+        acc = lan.post("/api/students/bulk", {"class_id": cid, "rows": ["Đếm Ngược"]})[1]["accounts"][0]
+        hs = self.C()
+        hs.post("/api/login", {"username": acc["username"], "password": acc["password"]})
+        self.assertEqual(self.C().get("/api/site/countdown")[0], 401)
+        st, r = hs.get("/api/site/countdown")
+        self.assertEqual((st, r), (200, {"date": "2027-06-01", "title": "Kỳ thi vào lớp 10", "show": True, "can_edit": False}))
+        self.assertTrue(lan.get("/api/site/countdown")[1]["can_edit"] is False)
+        ok = {"date": "2027-06-02", "title": "Thi thử", "show": False}
+        self.assertEqual(hs.call("PUT", "/api/site/countdown", ok)[0], 403)
+        self.assertEqual(lan.call("PUT", "/api/site/countdown", ok)[0], 403)
+        bad = [{**ok, "date": "2027-02-30"}, {**ok, "date": "01/06/2027"}, {**ok, "date": "2023-06-01"}, {**ok, "date": "2101-01-01"}, {**ok, "date": 5},
+               {**ok, "title": ""}, {**ok, "title": "x" * 81}, {**ok, "show": "yes"}, {"date": ok["date"], "title": "A"}]
+        self.assertEqual([admin.call("PUT", "/api/site/countdown", b)[0] for b in bad], [400] * len(bad))
+        self.assertEqual(hs.get("/api/site/countdown")[1]["date"], "2027-06-01")   # sửa lỗi không làm đổi dữ liệu
+        st, r = admin.call("PUT", "/api/site/countdown", ok)
+        self.assertEqual((st, r["date"], r["can_edit"]), (200, "2027-06-02", True))
+        self.assertEqual(hs.get("/api/site/countdown")[1], {**ok, "can_edit": False})
+        self.assertEqual(admin.get("/api/site/countdown")[1], {**ok, "can_edit": True})
+        con = db.connect()
+        n = con.execute("SELECT COUNT(*) FROM audit WHERE action='countdown_set'").fetchone()[0]
+        con.close()
+        self.assertEqual(n, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

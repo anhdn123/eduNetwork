@@ -360,3 +360,7 @@ Chống gian lận khi làm bài online (giám sát)
 TÀI LIỆU THAM KHẢO (tab "Tài liệu tham khảo")
 - Kho link: giáo viên ghim link hay (YouTube, TikTok, Facebook hoặc trang web https bất kỳ) kèm môn, khối, chuyên đề, ghi chú; học sinh thấy các link đã ghim của giáo viên lớp mình và có thể đề xuất link (chỉ YouTube / TikTok / Facebook, tối đa 20 đề xuất chờ duyệt), giáo viên duyệt hoặc từ chối.
 - Máy chủ chỉ lưu link (bảng ref_links): không tải link, không tìm kiếm, không gọi ra ngoài, không cần khóa API hay biến môi trường. Link được chuẩn hóa (bỏ tham số theo dõi) để phát hiện trùng; link tới máy trong mạng nội bộ bị từ chối. Với link YouTube, API trả thêm yt_id để giao diện nhúng video.
+
+ĐỒNG HỒ ĐẾM NGƯỢC KỲ THI VÀO LỚP 10
+- Thẻ đếm ngược (public/countdown.js, chèn vào ô #lb-countdown) mốc 00:00 ngày thi theo giờ Việt Nam. Cài đặt chung lưu ở bảng site_settings (key exam_countdown, JSON {date,title,show}); mặc định 01/06/2027.
+- API: GET /api/site/countdown (mọi tài khoản đã đăng nhập; trả date, title, show, can_edit) · PUT /api/site/countdown {date YYYY-MM-DD năm 2024–2100, title 1–80 ký tự, show true/false} (chỉ quản trị; ghi nhật ký countdown_set). Quản trị sửa bằng nút ✏️ trên thẻ.

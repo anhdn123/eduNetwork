@@ -9,11 +9,12 @@
 <div class="topbar"><span>LEARNING WITH NA · PARENT SPACE</span><span>Hiểu con · Đồng hành · Kết nối giáo viên</span></div>
 <header class="header"><a class="logo" href="index.html"><img class="logo-img" src="icons/logo-96.png" alt="" width="34" height="34"><span class="logo-t">Learning <span>with NA</span></span></a><nav class="nav"></nav><div class="header-actions"></div></header>
 <main class="page-wrap">
+  <div id="lb-countdown"></div>
   <h1 style="margin:0 0 4px">Con của tôi</h1>
   <p class="section-sub" style="margin:0 0 16px">Kết quả các bài kiểm tra online của con. Chỉ hiển thị dữ liệu của con bạn, theo tài khoản được giáo viên liên kết.</p>
   <div id="kids"></div>
 </main>
-<script src="api.js"></script>
+<script src="api.js"></script><script src="festive.js" defer></script><script src="countdown.js" defer></script>
 <script>
 (async () => {
   const {$, esc, api, fmtDate, fmtScore} = LB;

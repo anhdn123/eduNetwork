@@ -26,6 +26,7 @@
   <section class="feed-main">
     <div class="feed-heading"><div><div class="eyebrow feed-eyebrow">MẠNG XÃ HỘI GIÁO DỤC</div><h1>Bảng tin</h1><p id="feed-sub">Tin mới nhất phù hợp với bạn</p></div>
       <div class="seg" id="seg"><button class="on" data-seg="foryou">Nổi bật</button><button data-seg="latest">Mới nhất</button></div></div>
+    <div id="lb-countdown"></div>
     <div class="composer card">
       <div class="composer-row"><div class="mini-avatar" id="cp-av"></div><button class="composer-input" id="cp-open">Bạn muốn chia sẻ điều gì về giáo dục?</button></div>
       <div class="composer-actions"><button data-k="Bài viết"><i class="ci ci-post">≡</i> <span>Bài viết</span></button><button data-k="Video bài giảng" class="t-only"><i class="ci ci-video">▣</i> <span>Video bài giảng</span></button><button data-k="Tài liệu" class="t-only"><i class="ci ci-doc">▤</i> <span>Tài liệu</span></button><button data-k="Project học tập"><i class="ci ci-proj">◈</i> <span>Project học tập</span></button><button class="btn btn-blue composer-go" id="cp-go">Đăng bài</button></div>
@@ -41,7 +42,7 @@
 </main>
 
 <footer class="footer"><div class="footer-grid"><div><h4>Learning with NA</h4><p>Kết nối để học hỏi. Chia sẻ để phát triển.</p></div><div><h4>Khám phá</h4><a href="teachers.html">Giáo viên</a></div><div><h4>Privacy</h4><span class="privacy">Hồ sơ năng lực của học sinh là dữ liệu riêng tư, chỉ hiển thị theo quyền được cấp.</span></div></div><div class="footer-bottom">© 2026 Learning with NA</div></footer>
-<script src="api.js"></script><script src="feed.js"></script>
+<script src="api.js"></script><script src="festive.js" defer></script><script src="countdown.js" defer></script><script src="feed.js"></script>
 <script>
 (async () => {
   const {$, $$, esc, api} = LB;

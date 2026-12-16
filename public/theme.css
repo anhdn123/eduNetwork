@@ -506,3 +506,60 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .rf-player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .rf-act a.btn{text-decoration:none}
 @media (max-width:700px){.rf-link .rf-th{flex-basis:44px;height:44px}}
+
+/* ===== Hiệu ứng Noel (festive.js): tuyết, xe tuần lộc, đèn, mũ Noel, nút ❄ =====
+   z-index: tuyết/xe 800 — trên nội dung và header (20) nhưng dưới thanh menu đáy (900),
+   thanh cài app (950), modal .lb-overlay (1000), toast và ảnh phóng to (100000). */
+.fx-snow{position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:800}
+.fx-sky{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:800}
+.fx-fly{position:absolute;left:0;top:0;pointer-events:none;z-index:800;display:none;will-change:transform}
+.fx-bob,.fx-flip{width:100%;height:100%;will-change:transform}
+.fx-fly svg{width:100%;height:100%;display:block;overflow:visible;filter:drop-shadow(0 4px 6px rgba(16,35,63,.25))}
+.fx-leg{transform-box:fill-box;transform-origin:50% 0;animation:fx-run .45s ease-in-out infinite alternate}
+.fx-lf,.fx-rb{animation-direction:alternate-reverse}
+.fx-lb,.fx-lf{opacity:.85}
+@keyframes fx-run{from{transform:rotate(-28deg)}to{transform:rotate(28deg)}}
+.fx-nose{animation:fx-pulse 1s ease-in-out infinite alternate;filter:drop-shadow(0 0 4px #ff3b3b)}
+.fx-glow{animation:fx-pulse 1s ease-in-out infinite alternate}
+@keyframes fx-pulse{from{opacity:.55}to{opacity:1}}
+.fx-wave{transform-box:fill-box;transform-origin:100% 100%;animation:fx-wave .7s ease-in-out infinite alternate}
+@keyframes fx-wave{from{transform:rotate(-12deg)}to{transform:rotate(14deg)}}
+.fx-st{transform-box:fill-box;transform-origin:center;animation:fx-twinkle 1.2s ease-in-out infinite}
+.fx-st.s2{animation-delay:.25s}.fx-st.s3{animation-delay:.5s}.fx-st.s4{animation-delay:.75s}.fx-st.s5{animation-delay:.95s}
+@keyframes fx-twinkle{0%,100%{opacity:.15;transform:scale(.5)}50%{opacity:1;transform:scale(1.15)}}
+
+/* Nút bật/tắt ❄ */
+.fx-btn{position:fixed;left:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:899;width:38px;height:38px;min-width:36px;min-height:36px;padding:0;border:1px solid rgba(42,43,134,.18);border-radius:50%;background:rgba(255,255,255,.6);color:#2a2b86;font-size:18px;line-height:1;cursor:pointer;opacity:.6;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);transition:opacity .2s}
+.fx-btn:hover,.fx-btn:focus-visible{opacity:1}
+.fx-btn.fx-off{opacity:.4;text-decoration:line-through}
+.fx-pause .fx-btn{display:none}
+
+/* Dải đèn nhấp nháy dưới thanh đầu trang + mũ Noel trên logo */
+.fx-on .header{position:sticky}
+.fx-on .header::after{content:"";position:absolute;left:0;right:0;bottom:-11px;height:12px;pointer-events:none;z-index:1;
+  background:
+    radial-gradient(circle at 6px 7px,#ff4d4d 0 3.5px,transparent 4px),
+    radial-gradient(circle at 24px 8px,#fcaf16 0 3.5px,transparent 4px),
+    radial-gradient(circle at 42px 7px,#37d67a 0 3.5px,transparent 4px),
+    radial-gradient(circle at 60px 8px,#4da3ff 0 3.5px,transparent 4px),
+    linear-gradient(#3b3b4f,#3b3b4f) 0 2px/100% 1px no-repeat;
+  background-size:72px 12px,72px 12px,72px 12px,72px 12px,100% 12px;
+  background-repeat:repeat-x,repeat-x,repeat-x,repeat-x,no-repeat;
+  animation:fx-blink 2.4s ease-in-out infinite alternate}
+@keyframes fx-blink{from{opacity:.55;filter:saturate(.8)}to{opacity:1;filter:saturate(1.3) drop-shadow(0 0 3px rgba(252,175,22,.6))}}
+.fx-on .header .logo{position:relative}
+.fx-on .header .logo::before{content:"";position:absolute;left:-7px;top:-12px;width:26px;height:22px;z-index:2;pointer-events:none;transform:rotate(-16deg);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 34'%3E%3Cpath d='M5 26 Q6 6 24 4 Q30 8 33 24z' fill='%23e8353b'/%3E%3Crect x='2' y='23' width='34' height='8' rx='4' fill='%23fff'/%3E%3Ccircle cx='32' cy='6' r='4.5' fill='%23fff'/%3E%3C/svg%3E") center/contain no-repeat}
+
+@media(max-width:760px){
+  /* nằm ngay trên thanh menu đáy (~58px + vùng an toàn) */
+  .fx-btn{left:8px;bottom:calc(66px + env(safe-area-inset-bottom));width:36px;height:36px;font-size:17px}
+  body.has-install-bar .fx-btn{bottom:calc(142px + env(safe-area-inset-bottom))}
+  .fx-on .header::after{bottom:-9px;height:10px}
+  .fx-on .header .logo::before{width:22px;height:19px;left:-6px;top:-10px}
+}
+@media(prefers-reduced-motion:reduce){
+  .fx-snow,.fx-fly{display:none!important}
+  .fx-on .header::after{animation:none;opacity:.85}
+}
+.fx-pause .fx-snow,.fx-pause .fx-fly{display:none!important}

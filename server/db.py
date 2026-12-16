@@ -386,6 +386,11 @@ CREATE TABLE IF NOT EXISTS ref_links(           -- kho tham khảo: link giáo v
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ref_links_owner ON ref_links(owner_id, status);
+CREATE TABLE IF NOT EXISTS site_settings(       -- cài đặt chung của trang (admin chỉnh), ví dụ key 'exam_countdown' = JSON đồng hồ đếm ngược kỳ thi
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 """
 
 

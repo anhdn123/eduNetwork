@@ -291,6 +291,54 @@ def r_profile(c):
     return {"ok": True}
 
 
+# ---------- đồng hồ đếm ngược đến kỳ thi (cài đặt chung của trang) ----------
+COUNTDOWN_KEY = "exam_countdown"
+COUNTDOWN_DEFAULT = {"date": "2027-06-01", "title": "Kỳ thi vào lớp 10", "show": True}
+
+
+def countdown_get(con):
+    out = dict(COUNTDOWN_DEFAULT)
+    row = con.execute("SELECT value FROM site_settings WHERE key=?", (COUNTDOWN_KEY,)).fetchone()
+    if row:
+        try:
+            v = json.loads(row["value"])
+            if isinstance(v, dict):
+                out.update({k: v[k] for k in out if k in v})
+        except ValueError:
+            pass
+    return out
+
+
+@route("GET", "/api/site/countdown", "any")
+def r_countdown_get(c):
+    out = countdown_get(c.con)
+    out["can_edit"] = c.user["role"] == "admin"
+    return out
+
+
+@route("PUT", "/api/site/countdown", ("admin",))
+def r_countdown_put(c):
+    ds = c.body.get("date")
+    if not isinstance(ds, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ds):
+        raise ApiError(400, "Ngày thi phải có dạng YYYY-MM-DD")
+    try:
+        d = datetime.date.fromisoformat(ds)
+    except ValueError:
+        raise ApiError(400, "Ngày thi không hợp lệ")
+    if not 2024 <= d.year <= 2100:
+        raise ApiError(400, "Năm của ngày thi phải từ 2024 đến 2100")
+    title = need_str(c.body, "title", 80)
+    show = c.body.get("show")
+    if not isinstance(show, bool):
+        raise ApiError(400, "Trường “show” phải là true hoặc false")
+    val = {"date": ds, "title": title, "show": show}
+    c.con.execute("INSERT INTO site_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                  (COUNTDOWN_KEY, json.dumps(val, ensure_ascii=False), db.now()))
+    audit(c.con, c.user["id"], "countdown_set", f"{ds} | {title} | {'hiện' if show else 'ẩn'}")
+    val["can_edit"] = True
+    return val
+
+
 # ---------- quản lý tài khoản ----------
 @route("GET", "/api/teachers", ("admin",))
 def r_teachers(c):
