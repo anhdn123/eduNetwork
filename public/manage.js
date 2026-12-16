@@ -10,8 +10,8 @@ let tab = 'classes', classes = [], curClass = null;
 if (me.role === 'admin') $('#tab-teachers').hidden = false;
 $$('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; $$('#tabs button').forEach(x => x.classList.toggle('on', x === b)); draw(); });
 
-const draw = () => ({classes: drawClasses, attend: drawAttend, practice: drawPractice, bonus: drawBonus, points: drawPoints, reports: drawReports, help: drawHelp, assign: drawAssign, library: drawLibrary, parents: drawParents, teachers: drawTeachers})[tab]();
-const hashTab = () => { if (['#practice', '#bonus', '#attend', '#points', '#reports', '#help', '#library'].includes(location.hash)) { tab = location.hash.slice(1); $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab)); const on = $('#tabs button.on'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'}); return true; } };
+const draw = () => ({classes: drawClasses, attend: drawAttend, practice: drawPractice, bonus: drawBonus, points: drawPoints, reports: drawReports, help: drawHelp, assign: drawAssign, library: drawLibrary, photo: drawPhoto, refs: () => LBRefs.draw(view, {role: 'teacher'}), parents: drawParents, teachers: drawTeachers})[tab]();
+const hashTab = () => { if (['#practice', '#bonus', '#attend', '#points', '#reports', '#help', '#library', '#photo', '#refs'].includes(location.hash)) { tab = location.hash.slice(1); $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab)); const on = $('#tabs button.on'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'}); return true; } };
 hashTab();
 window.addEventListener('hashchange', () => { if (hashTab()) draw(); });
 const fail = e => toast(e.message || 'Có lỗi xảy ra');
@@ -716,6 +716,224 @@ function parentForm(s) {
   };
 }
 
+/* ---------- Xem đề (giáo viên): chọn mã đề, bật/tắt đáp án & lời giải ---------- */
+function viewExam(title, sub, variations) {
+  const X = window.LBX, vs = variations || [];
+  if (!vs.length) return toast('Đề này chưa có câu hỏi');
+  let vi = 0, ans = true;
+  const m = modal(`<h2>👁 ${esc(title)}</h2>${sub ? `<p style="font-size:12px;color:#667085;margin:0 0 8px">${sub}</p>` : ''}
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">${vs.length > 1 ? `<div class="lb-tabs" id="ve-v" style="margin:0">${vs.map((v, i) => `<button data-vi="${i}" class="${i ? '' : 'on'}">${esc(v.code || 'Mã ' + (i + 1))} · ${v.questions.length} câu</button>`).join('')}</div>` : `<b style="font-size:13px">${esc(vs[0].code || '')} · ${vs[0].questions.length} câu</b>`}
+      <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-left:auto"><input type="checkbox" id="ve-a" checked> Hiện đáp án & lời giải</label></div>
+    <div id="ve-b" style="max-height:62vh;overflow:auto;padding-right:4px"></div>`, true);
+  const paint = () => { $('#ve-b', m.b).innerHTML = X.examHTML(vs[vi].questions, ans); };
+  $$('[data-vi]', m.b).forEach(b => b.onclick = () => { vi = +b.dataset.vi; $$('[data-vi]', m.b).forEach(x => x.classList.toggle('on', x === b)); paint(); });
+  $('#ve-a', m.b).onchange = e => { ans = e.target.checked; paint(); };
+  paint();
+}
+
+/* ---------- TAB: Đề từ ảnh (chụp ảnh đề giấy → phiếu trả lời → điền đáp án → kho đề / giao bài) ---------- */
+if (!document.getElementById('pe-style')) {
+  const st = document.createElement('style'); st.id = 'pe-style';
+  st.textContent = `.pe-fill{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.pe-imgs{max-height:82vh;overflow:auto;border:1px solid #e4e7ec;border-radius:10px;padding:6px;background:#f8fafc;position:sticky;top:8px}
+.pe-imgs img{display:block;width:100%;height:auto;margin:0 0 8px;cursor:zoom-in;border-radius:6px;background:#fff}
+.pe-q{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid #f0f2f5}
+.pe-q>b{min-width:34px}
+.pe-opt{min-width:36px;height:34px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;font-weight:700;cursor:pointer}
+.pe-opt.on{background:#2a2b86;color:#fff;border-color:#2a2b86}
+.pe-opt.tf.on{background:#166534;border-color:#166534}.pe-opt.tf.s.on{background:#b91c1c;border-color:#b91c1c}
+.pe-tf{display:flex;flex-wrap:wrap;gap:10px 14px}.pe-tf span{display:inline-flex;align-items:center;gap:4px}
+.pe-short{width:150px;max-width:100%;font-size:16px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px}
+.pe-solbtn{font-size:12px;color:#2a2b86;cursor:pointer;margin-left:auto}
+.pe-sol{width:100%;min-height:54px;font-size:16px;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:6px}
+.pe-thumbs{display:flex;flex-wrap:wrap;gap:8px}.pe-thumbs img{width:70px;height:90px;object-fit:cover;border-radius:6px;border:1px solid #e4e7ec}
+.pe-lay{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+@media(max-width:760px){.pe-fill{grid-template-columns:minmax(0,1fr)}.pe-imgs{position:static;max-height:60vh}.pe-lay{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+  document.head.append(st);
+}
+const PE_STATUS = {draft: '<span class="pill">Nháp</span>', submitted: '<span class="pill warn">Học sinh gửi · chờ đáp án</span>', published: '<span class="pill ok">Đã công bố</span>'};
+const peImg = id => '/api/img/' + encodeURIComponent(id);
+async function drawPhoto() {
+  let list = [];
+  try { list = (await api.get('/api/photo-exams')).items || []; } catch (e) { return fail(e); }
+  view.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><h2 style="margin:0;font-size:18px">📷 Đề từ ảnh</h2><button class="btn btn-blue sm" id="pe-new">＋ Tạo đề từ ảnh</button></div>
+    <p style="font-size:12px;color:#667085;margin:0 0 10px">Chụp hoặc chọn ảnh đề giấy, chọn số câu từng phần, điền đáp án rồi đưa vào Kho đề hoặc giao cho lớp. Học sinh làm trên phiếu trả lời, hệ thống tự chấm theo đáp án thầy cô điền.</p>
+    ${list.length ? `<div style="overflow:auto"><table class="tbl" style="min-width:860px"><tr><th>Tên đề</th><th>Nguồn</th><th>Trang</th><th>Số câu</th><th>Đáp án</th><th>Trạng thái</th><th>Đã dùng</th><th></th></tr>
+    ${list.map(x => { const nq = (x.layout ? (x.layout.mcq || 0) + (x.layout.tf || 0) + (x.layout.short || 0) : 0), ess = x.layout ? (x.layout.essay || 0) : 0;
+      return `<tr data-p="${x.id}"><td><a href="#" data-x="open" style="font-weight:700;color:inherit">${esc(x.title)}</a><br><small style="color:#667085">${esc([x.grade ? 'Khối ' + x.grade : '', x.subject].filter(Boolean).join(' · '))}${x.note ? ' · ' + esc(x.note) : ''}</small></td>
+      <td>${x.from_student ? `Học sinh ${esc(x.from_student.name)}${x.from_student.class_name ? ' · ' + esc(x.from_student.class_name) : ''}` : 'Tôi'}</td><td>${x.n_pages}</td>
+      <td>${x.n_questions}${ess ? ` <small style="color:#667085">(${ess} tự luận)</small>` : ''}</td><td>${x.n_keyed}/${nq || x.n_questions}</td><td>${PE_STATUS[x.status] || esc(x.status)}</td>
+      <td style="font-size:12px">${(x.library_ids || []).length ? `📚 ${x.library_ids.length} đề trong kho<br>` : ''}${x.used && (x.used.submissions || x.used.attempts) ? `${x.used.submissions} bài nộp · ${x.used.attempts} lượt` : (x.exam_id ? 'Đã công bố' : '—')}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn btn-blue sm" data-x="open">Mở / điền đáp án</button> <button class="btn btn-outline sm" data-x="lib">📚 Đưa vào kho</button> <button class="btn btn-outline sm" data-x="assign">📤 Giao bài</button> <button class="btn btn-outline sm" data-x="del" style="color:#b91c1c">Xóa</button></td></tr>`; }).join('')}</table></div>`
+      : '<div class="empty">Chưa có đề nào.<br>Bấm “＋ Tạo đề từ ảnh” để chụp đề giấy thành đề online.</div>'}</div>`;
+  $('#pe-new').onclick = () => peCreate();
+  $$('[data-x]', view).forEach(b => b.onclick = async e => {
+    e.preventDefault();
+    const id = +b.closest('tr').dataset.p, x = list.find(z => z.id === id);
+    try {
+      if (b.dataset.x === 'open') await peFill(id);
+      else if (b.dataset.x === 'lib') await pePublish(x, 'lib');
+      else if (b.dataset.x === 'assign') await pePublish(x, 'assign');
+      else if (confirm(`Xóa đề ảnh “${x.title}”? Đề đã giao hoặc đã đưa vào kho vẫn được giữ nguyên.`)) { await api.del('/api/photo-exams/' + id); toast('Đã xóa đề ảnh'); drawPhoto(); }
+    } catch (er) { fail(er); }
+  });
+}
+/* Trình chọn ảnh + sắp xếp trang: dùng LBPhoto.editor nếu có, không thì bản tối giản */
+function peEditor(el, pages, onChange) {
+  const P = window.LBPhoto;
+  if (P && P.editor) return P.editor(el, {pages, onChange});
+  const paint = () => {
+    el.innerHTML = `<div class="pe-thumbs">${pages.map((id, i) => `<span style="position:relative"><img src="${peImg(id)}" alt=""><button type="button" data-rm="${i}" style="position:absolute;top:0;right:0">✕</button></span>`).join('')}</div><button type="button" class="btn btn-outline sm" id="pe-add" style="margin-top:6px">＋ Thêm trang</button>`;
+    $$('[data-rm]', el).forEach(b => b.onclick = () => { pages.splice(+b.dataset.rm, 1); onChange(pages.slice()); paint(); });
+    $('#pe-add', el).onclick = async () => {
+      if (!P || !P.pick || !P.upload) return toast('Chưa tải được công cụ chọn ảnh');
+      try { const urls = await P.pick({max: 30}); for (const u of urls) pages.push(await P.upload(u)); onChange(pages.slice()); paint(); } catch (er) { fail(er); }
+    };
+  };
+  paint();
+}
+function peCreate() {
+  let pages = [];
+  const m = modal(`<h2>＋ Tạo đề từ ảnh</h2>
+    <label class="lb-field"><span>TÊN ĐỀ</span><input id="pe-title" maxlength="150" placeholder="Ví dụ: Kiểm tra 15 phút - Chương 3"></label>
+    <div class="pe-lay" style="grid-template-columns:repeat(2,minmax(0,1fr))"><label class="lb-field"><span>KHỐI</span><input id="pe-grade" maxlength="4" placeholder="9"></label><label class="lb-field"><span>MÔN</span><input id="pe-subject" maxlength="60" placeholder="Toán"></label></div>
+    <div style="font-size:12px;font-weight:700;color:#667085;margin:6px 0 4px">ẢNH ĐỀ (CÁC TRANG)</div>
+    <div class="lb-row" style="margin-bottom:6px">${window.LBPhoto && window.LBPhoto.pick && !window.LBPhoto.editor ? '<button type="button" class="btn btn-blue sm" id="pe-pick">🖼 Chọn ảnh</button> <button type="button" class="btn btn-outline sm" id="pe-cam">📷 Chụp</button>' : ''}</div>
+    <div id="pe-ed"></div>
+    <div style="font-size:12px;font-weight:700;color:#667085;margin:10px 0 4px">SỐ CÂU TỪNG PHẦN</div>
+    <div class="pe-lay"><label class="lb-field"><span>I. Trắc nghiệm</span><input id="pe-mcq" type="number" min="0" max="120" value="12"></label><label class="lb-field"><span>II. Đúng/sai</span><input id="pe-tf" type="number" min="0" max="40" value="4"></label><label class="lb-field"><span>III. Trả lời ngắn</span><input id="pe-short" type="number" min="0" max="120" value="6"></label><label class="lb-field"><span>IV. Tự luận</span><input id="pe-essay" type="number" min="0" max="120" value="0"></label></div>
+    <label class="lb-field"><span>GHI CHÚ (TÙY CHỌN)</span><input id="pe-note" maxlength="300"></label>
+    <div class="lb-row"><button class="btn btn-blue" id="pe-save">Lưu và điền đáp án</button></div>`, true);
+  const ed = $('#pe-ed', m.b); peEditor(ed, pages, p => { pages = p; });
+  const addPick = async cap => {
+    try { const urls = await window.LBPhoto.pick({max: 30, capture: cap}); if (!urls || !urls.length) return; for (const u of urls) pages.push(await window.LBPhoto.upload(u)); peEditor(ed, pages, p => { pages = p; }); } catch (er) { fail(er); }
+  };
+  if ($('#pe-pick', m.b)) { $('#pe-pick', m.b).onclick = () => addPick(false); $('#pe-cam', m.b).onclick = () => addPick(true); }
+  $('#pe-save', m.b).onclick = async () => {
+    const title = $('#pe-title', m.b).value.trim(), n = k => Math.max(0, Math.floor(+$('#pe-' + k, m.b).value) || 0);
+    const layout = {mcq: n('mcq'), tf: n('tf'), short: n('short'), essay: n('essay')}, tot = layout.mcq + layout.tf + layout.short + layout.essay;
+    if (!title) return toast('Hãy nhập tên đề');
+    if (!pages.length) return toast('Hãy thêm ít nhất một ảnh đề');
+    if (tot < 1 || tot > 120 || layout.tf > 40) return toast('Tổng số câu phải từ 1 đến 120 (đúng/sai tối đa 40)');
+    const btn = $('#pe-save', m.b); btn.disabled = true;
+    try {
+      const r = await api.post('/api/photo-exams', {title, grade: $('#pe-grade', m.b).value.trim(), subject: $('#pe-subject', m.b).value.trim(), pages, layout, note: $('#pe-note', m.b).value.trim()});
+      m.close(); toast('Đã tạo đề ảnh'); await peFill(r.id);
+    } catch (er) { btn.disabled = false; fail(er); }
+  };
+}
+/* Màn điền đáp án: trái ảnh, phải lưới đáp án */
+async function peFill(id) {
+  const d = await api.get('/api/photo-exams/' + id);
+  const L = d.layout || {}, N = {mcq: L.mcq || 0, tf: L.tf || 0, short: L.short || 0, essay: L.essay || 0};
+  const K0 = d.keys || {}, keys = {mcq: [], tf: [], short: [], sol: Object.assign({}, K0.sol || {})};
+  for (let i = 0; i < N.mcq; i++) { const v = (K0.mcq || [])[i]; keys.mcq.push(v === 0 || v === 1 || v === 2 || v === 3 ? v : null); }
+  for (let i = 0; i < N.tf; i++) { const r = (K0.tf || [])[i] || []; keys.tf.push([0, 1, 2, 3].map(j => r[j] === 0 || r[j] === 1 ? r[j] : null)); }
+  for (let i = 0; i < N.short; i++) { const v = (K0.short || [])[i]; keys.short.push(typeof v === 'string' && v !== '' ? v : null); }
+  const qid = n => `ph${id}_${n}`;
+  const off = {mcq: 0, tf: N.mcq, short: N.mcq + N.tf, essay: N.mcq + N.tf + N.short};
+  const solBox = n => { const q = qid(n), has = keys.sol[q]; return `<span class="pe-solbtn" data-sol="${q}">${has ? '✎ lời giải' : '＋ lời giải'}</span><div style="width:100%" data-solbox="${q}" ${has ? '' : 'hidden'}><textarea class="pe-sol" data-solta="${q}" maxlength="2000" placeholder="Lời giải (tùy chọn)">${esc(has || '')}</textarea></div>`; };
+  const letters = 'ABCD';
+  let h = '';
+  if (N.mcq) h += `<h3 style="margin:10px 0 4px;font-size:15px">Phần I · Trắc nghiệm (${N.mcq} câu)</h3>` + keys.mcq.map((v, i) => `<div class="pe-q" data-k="mcq" data-i="${i}"><b>${i + 1}.</b>${[0, 1, 2, 3].map(o => `<button type="button" class="pe-opt ${v === o ? 'on' : ''}" data-v="${o}">${letters[o]}</button>`).join('')}${solBox(off.mcq + i + 1)}</div>`).join('');
+  if (N.tf) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần II · Đúng/sai (${N.tf} câu)</h3>` + keys.tf.map((r, i) => `<div class="pe-q" data-k="tf" data-i="${i}"><b>${off.mcq + i + 1}.</b><div class="pe-tf">${r.map((v, j) => `<span>${'abcd'[j]})<button type="button" class="pe-opt tf d ${v === 0 ? 'on' : ''}" data-j="${j}" data-v="0">Đ</button><button type="button" class="pe-opt tf s ${v === 1 ? 'on' : ''}" data-j="${j}" data-v="1">S</button></span>`).join('')}</div>${solBox(off.tf + i + 1)}</div>`).join('');
+  if (N.short) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần III · Trả lời ngắn (${N.short} câu)</h3><p style="font-size:12px;color:#667085;margin:0">Đáp án là số, số thập phân dùng dấu phẩy, ví dụ 1,25. Số vô tỉ làm tròn 2 chữ số thập phân.</p>` + keys.short.map((v, i) => `<div class="pe-q" data-k="short" data-i="${i}"><b>${off.short + i + 1}.</b><input class="pe-short" inputmode="decimal" maxlength="40" value="${esc(v || '')}" placeholder="vd 1,25">${solBox(off.short + i + 1)}</div>`).join('');
+  if (N.essay) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần IV · Tự luận (${N.essay} câu, giáo viên chấm tay)</h3>` + Array.from({length: N.essay}, (_, i) => `<div class="pe-q"><b>${off.essay + i + 1}.</b><span style="font-size:12px;color:#667085">Không có đáp án tự động</span>${solBox(off.essay + i + 1)}</div>`).join('');
+  view.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><div><button class="btn btn-outline sm" id="pe-back">← Danh sách</button> <b style="font-size:17px;margin-left:6px">${esc(d.title)}</b>${d.from_student ? ` <small style="color:#667085">· học sinh ${esc(d.from_student.name)} gửi</small>` : ''}</div>
+      <div class="lb-row"><button class="btn btn-blue sm" id="pe-savekeys">💾 Lưu đáp án</button> <button class="btn btn-outline sm" id="pe-lib">📚 Đưa vào kho</button> <button class="btn btn-outline sm" id="pe-assign">📤 Giao bài</button></div></div>
+    ${d.note ? `<p style="font-size:12px;color:#667085;margin:0 0 8px">Ghi chú: ${esc(d.note)}</p>` : ''}
+    <div class="pe-fill"><div class="pe-imgs">${(d.pages || []).map((p, i) => `<img src="${peImg(p)}" alt="Trang ${i + 1}" data-zoom="${peImg(p)}" loading="lazy">`).join('')}</div>
+    <div style="min-width:0"><div style="background:#f8fafc;border:1px solid #e4e7ec;border-radius:10px;padding:8px;margin-bottom:8px"><div style="font-size:12px;font-weight:700;color:#667085;margin-bottom:4px">NHẬP NHANH</div>
+      <input id="pe-qk" style="width:100%;box-sizing:border-box;font-size:16px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px" placeholder="Phần I: 1A 2C 3B hoặc ACBD…">
+      <input id="pe-qt" style="width:100%;box-sizing:border-box;font-size:16px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:6px" placeholder="Phần II (tùy chọn): ĐSĐS SSĐĐ… hoặc 1 ĐSĐS 3 SSĐĐ">
+      <button type="button" class="btn btn-outline sm" id="pe-qgo" style="margin-top:6px">Áp dụng</button></div>
+    <div id="pe-grid">${h}</div></div></div></div>`;
+  $('#pe-back').onclick = () => drawPhoto();
+  $$('[data-zoom]', view).forEach(im => im.onclick = () => window.open(im.dataset.zoom, '_blank'));
+  const grid = $('#pe-grid');
+  const repaint = () => {
+    $$('.pe-q[data-k="mcq"]', grid).forEach(r => $$('.pe-opt', r).forEach(b => b.classList.toggle('on', keys.mcq[+r.dataset.i] === +b.dataset.v)));
+    $$('.pe-q[data-k="tf"]', grid).forEach(r => $$('.pe-opt', r).forEach(b => b.classList.toggle('on', keys.tf[+r.dataset.i][+b.dataset.j] === +b.dataset.v)));
+  };
+  grid.addEventListener('click', e => {
+    const sb = e.target.closest('[data-sol]');
+    if (sb) { const box = $(`[data-solbox="${sb.dataset.sol}"]`, grid); box.hidden = !box.hidden; if (!box.hidden) $('textarea', box).focus(); return; }
+    const b = e.target.closest('.pe-opt'); if (!b) return;
+    const r = b.closest('.pe-q'), i = +r.dataset.i, v = +b.dataset.v;
+    if (r.dataset.k === 'mcq') keys.mcq[i] = keys.mcq[i] === v ? null : v;
+    else { const j = +b.dataset.j; keys.tf[i][j] = keys.tf[i][j] === v ? null : v; }
+    repaint();
+  });
+  $('#pe-qgo').onclick = () => {
+    const a = $('#pe-qk').value.trim(), t = $('#pe-qt').value.trim();
+    let n1 = 0, n2 = 0;
+    if (a && N.mcq) {
+      const L4 = {A: 0, B: 1, C: 2, D: 3}, pairs = [...a.matchAll(/(\d+)\s*[:.\-)]?\s*([A-Da-d])(?![A-Za-z])/g)];
+      if (pairs.length) pairs.forEach(p => { const i = +p[1] - 1; if (i >= 0 && i < N.mcq) { keys.mcq[i] = L4[p[2].toUpperCase()]; n1++; } });
+      else [...a.replace(/[^A-Da-d]/g, '').toUpperCase()].slice(0, N.mcq).forEach((c, i) => { keys.mcq[i] = L4[c]; n1++; });
+    }
+    if (t && N.tf) {
+      const tok = t.split(/[\s,;]+/).filter(Boolean), conv = c => /[ĐđTt]/.test(c) ? 0 : /[SsFf]/.test(c) ? 1 : null;
+      let pos = 0;
+      for (let k = 0; k < tok.length; k++) {
+        let idx = pos, s = tok[k];
+        if (/^\d+$/.test(s) && tok[k + 1]) { idx = +s - 1; s = tok[++k]; }
+        const cs = [...s].map(conv).filter(c => c !== null);
+        if (idx >= 0 && idx < N.tf && cs.length) { cs.slice(0, 4).forEach((c, j) => { keys.tf[idx][j] = c; }); n2++; }
+        pos = idx + 1;
+      }
+    }
+    repaint(); toast(n1 || n2 ? `Đã điền ${n1} câu Phần I${n2 ? `, ${n2} câu Phần II` : ''} — nhớ bấm Lưu đáp án` : 'Không nhận ra chuỗi đáp án');
+  };
+  const collect = () => {
+    $$('.pe-q[data-k="short"]', grid).forEach(r => { const v = $('.pe-short', r).value.trim().replace(/\./g, ','); keys.short[+r.dataset.i] = v || null; });
+    keys.sol = {}; $$('[data-solta]', grid).forEach(t => { const v = t.value.trim(); if (v) keys.sol[t.dataset.solta] = v; });
+    return keys;
+  };
+  const save = async () => {
+    const r = await api.patch('/api/photo-exams/' + id, {keys: collect()});
+    const g = r && r.regraded;
+    toast(g && g.changed ? `Đã lưu đáp án · chấm lại ${g.submissions || 0} bài nộp, ${g.practice || 0} lượt luyện` : 'Đã lưu đáp án');
+  };
+  $('#pe-savekeys').onclick = () => save().catch(fail);
+  $('#pe-lib').onclick = async () => { try { await save(); await pePublish(await api.get('/api/photo-exams/' + id), 'lib'); } catch (e) { fail(e); } };
+  $('#pe-assign').onclick = async () => { try { await save(); await pePublish(await api.get('/api/photo-exams/' + id), 'assign'); } catch (e) { fail(e); } };
+}
+/* Công bố đề (dựng exam) rồi đưa vào kho hoặc giao bài */
+async function pePublish(x, mode) {
+  const nq = x.layout ? (x.layout.mcq || 0) + (x.layout.tf || 0) + (x.layout.short || 0) : x.n_questions;
+  if ((x.n_keyed || 0) < nq && !confirm(`Mới có đáp án ${x.n_keyed || 0}/${nq} câu. Câu chưa có đáp án sẽ không được chấm (giống câu tự luận); bạn có thể bổ sung đáp án sau và hệ thống sẽ chấm lại. Vẫn tiếp tục?`)) return;
+  const r = await api.post(`/api/photo-exams/${x.id}/exam`, {});
+  if (mode === 'lib') {
+    let sections = []; try { sections = [...new Set(((await api.get('/api/library')).items || []).map(z => z.section).filter(Boolean))]; } catch (e) { /* bỏ qua */ }
+    await window.LBLib.form({heading: 'Đưa vào kho đề', title: x.title, sections, submitLabel: '✓ Thêm vào kho', save: async p => { await api.post('/api/library', {...p, exam_id: r.exam_id}); toast('Đã đưa vào kho đề'); if (tab === 'photo') drawPhoto(); }});
+  } else await peAssign(x, r.variations);
+}
+async function peAssign(x, variations) {
+  const cls = (await api.get('/api/classes')).classes || [];
+  if (!cls.length) return toast('Chưa có lớp nào để giao bài');
+  const m = modal(`<h2>📤 Giao bài · ${esc(x.title)}</h2>
+    <label class="lb-field"><span>LỚP</span><select id="pa-c">${cls.map(c => `<option value="${c.id}">${esc(c.name)} (${c.students} HS)</option>`).join('')}</select></label>
+    <label class="lb-field"><span>TIÊU ĐỀ BÀI</span><input id="pa-t" maxlength="150" value="${esc(x.title)}"></label>
+    <div class="pe-lay" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label class="lb-field"><span>HẠN NỘP</span><input id="pa-due" type="datetime-local"></label><label class="lb-field"><span>THỜI GIAN (PHÚT, 0 = TỰ DO)</span><input id="pa-min" type="number" min="0" max="300" value="0"></label><label class="lb-field"><span>SỐ LẦN LÀM</span><input id="pa-try" type="number" min="1" max="10" value="1"></label></div>
+    <label class="lb-field"><span>HỌC SINH XEM ĐÁP ÁN</span><select id="pa-show"><option value="1">Ngay sau khi nộp bài</option><option value="2">Sau khi hết hạn nộp (hoặc khi đóng bài)</option><option value="0">Không cho xem</option></select></label>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-top:4px"><input type="checkbox" id="pa-cb" checked style="margin-top:3px"><span>Được <b>cộng điểm</b> khi đạt mức thưởng</span></label>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-top:2px"><input type="checkbox" id="pa-cn" checked style="margin-top:3px"><span>Bị <b>trừ điểm</b> khi quá hạn mà chưa nộp</span></label>
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-top:2px"><input type="checkbox" id="pa-pr" checked style="margin-top:3px"><span>Giám sát chống gian lận (rời trang, chuyển tab, chụp màn hình…)</span></label>
+    <div class="lb-row"><button class="btn btn-blue" id="pa-go">Giao bài</button></div>`, true);
+  $('#pa-go', m.b).onclick = async () => {
+    const t = $('#pa-t', m.b).value.trim(), dv = $('#pa-due', m.b).value, show = +$('#pa-show', m.b).value;
+    if (!t) return toast('Hãy nhập tiêu đề bài');
+    if (show === 2 && !dv && !confirm('Chưa đặt hạn nộp: học sinh chỉ xem được đáp án khi bạn bấm “Đóng” bài ở trang quản lý. Tiếp tục?')) return;
+    const btn = $('#pa-go', m.b); btn.disabled = true;
+    try {
+      const r = await api.post('/api/assignments', {title: t, class_id: +$('#pa-c', m.b).value, dist_mode: 'alt',
+        due_at: dv ? Math.floor(new Date(dv).getTime() / 1000) : null, duration_min: +$('#pa-min', m.b).value || 0, max_attempts: +$('#pa-try', m.b).value || 1, show_result: show, count_bonus: $('#pa-cb', m.b).checked, count_penalty: $('#pa-cn', m.b).checked, proctor: $('#pa-pr', m.b).checked,
+        exam: {title: t, subject: x.subject || '', grade: x.grade || '', topic: '', variations}});
+      m.close(); toast(`Đã giao bài cho ${r.students} học sinh`);
+    } catch (er) { btn.disabled = false; fail(er); }
+  };
+}
 /* ---------- TAB: bài đã giao ---------- */
 const statusPill = a => a.closed ? '<span class="pill bad">Đã đóng</span>' : (a.due_at && a.due_at * 1000 < Date.now() ? '<span class="pill warn">Quá hạn</span>' : '<span class="pill ok">Đang mở</span>');
 async function drawAssign() {
@@ -723,9 +941,9 @@ async function drawAssign() {
   try { list = (await api.get('/api/assignments')).assignments; } catch (e) { return fail(e); }
   view.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2 style="margin:0;font-size:18px">Bài đã giao</h2><a class="btn btn-blue sm" href="teacher-builder.html">＋ Tạo đề & giao bài</a></div>
     ${list.length ? `<table class="tbl"><tr><th>Bài</th><th>Lớp</th><th>Hạn nộp</th><th>Thời gian</th><th>Đã nộp</th><th>Điểm TB</th><th title="Bài này có được cộng điểm thưởng và/hoặc bị trừ điểm phạt không">Tính điểm</th><th>Trạng thái</th><th></th></tr>
-    ${list.map(a => `<tr data-a="${a.id}"><td><b>${esc(a.title)}</b><br><small style="color:#667085">${fmtDate(a.created_at)}</small></td><td>${esc(a.class_name)}</td><td>${a.due_at ? fmtDate(a.due_at) : 'Không giới hạn'}</td>
-      <td>${a.duration_min ? a.duration_min + ' phút' : 'Tự do'}</td><td>${a.submitted}/${a.total}</td><td>${fmtScore(a.avg)}</td><td style="white-space:nowrap;font-size:12px"><label title="Tick: học sinh đạt mức thưởng thì được cộng điểm ở bài này" style="cursor:pointer;display:block"><input type="checkbox" data-cp="count_bonus" ${a.count_bonus ? 'checked' : ''}> <span style="color:${a.count_bonus ? '#166534' : '#98a2b3'}">＋ Cộng</span></label><label title="Tick: quá hạn nộp mà chưa nộp bài này thì bị trừ điểm" style="cursor:pointer;display:block;margin-top:2px"><input type="checkbox" data-cp="count_penalty" ${a.count_penalty ? 'checked' : ''}> <span style="color:${a.count_penalty ? '#b91c1c' : '#98a2b3'}">− Trừ</span></label><label title="Giám sát chống gian lận khi làm online: ghi lại rời trang, chuyển tab/ứng dụng, chụp màn hình bằng phím, sao chép đề, mở nhiều tab${a.proctor_max ? ' — tự nộp sau ' + a.proctor_max + ' lần' : ''}" style="cursor:pointer;display:block;margin-top:2px"><input type="checkbox" data-cp="proctor" ${a.proctor ? 'checked' : ''}> <span style="color:${a.proctor ? '#92400e' : '#98a2b3'}">🛡 Giám sát${a.proctor && a.proctor_max ? ' (' + a.proctor_max + ')' : ''}</span></label></td><td>${statusPill(a)}</td>
-      <td style="text-align:right;white-space:nowrap"><button class="btn btn-blue sm" data-x="res">Kết quả</button> <button class="btn btn-outline sm" data-x="vars" title="Chỉ định / đổi mã đề, giao thêm hoặc bỏ giao cho từng học sinh">🔀 Mã đề</button> <button class="btn btn-outline sm" data-x="print">In đề</button> <button class="btn btn-outline sm" data-x="edit">Gia hạn</button> <button class="btn btn-outline sm" data-x="close">${a.closed ? 'Mở lại' : 'Đóng'}</button> <button class="btn btn-outline sm" data-x="del" style="color:#b91c1c">Xóa</button></td></tr>`).join('')}</table>`
+    ${list.map(a => `<tr data-a="${a.id}"><td><a href="#" data-x="view" title="Xem đề" style="font-weight:700;color:inherit">${esc(a.title)}</a><br><small style="color:#667085">${fmtDate(a.created_at)}</small></td><td>${esc(a.class_name)}</td><td>${a.due_at ? fmtDate(a.due_at) : 'Không giới hạn'}</td>
+      <td>${a.duration_min ? a.duration_min + ' phút' : 'Tự do'}</td><td><a href="#" data-x="res" title="Xem kết quả và bài làm của từng học sinh">${a.submitted}/${a.total}</a></td><td>${fmtScore(a.avg)}</td><td style="white-space:nowrap;font-size:12px"><label title="Tick: học sinh đạt mức thưởng thì được cộng điểm ở bài này" style="cursor:pointer;display:block"><input type="checkbox" data-cp="count_bonus" ${a.count_bonus ? 'checked' : ''}> <span style="color:${a.count_bonus ? '#166534' : '#98a2b3'}">＋ Cộng</span></label><label title="Tick: quá hạn nộp mà chưa nộp bài này thì bị trừ điểm" style="cursor:pointer;display:block;margin-top:2px"><input type="checkbox" data-cp="count_penalty" ${a.count_penalty ? 'checked' : ''}> <span style="color:${a.count_penalty ? '#b91c1c' : '#98a2b3'}">− Trừ</span></label><label title="Giám sát chống gian lận khi làm online: ghi lại rời trang, chuyển tab/ứng dụng, chụp màn hình bằng phím, sao chép đề, mở nhiều tab${a.proctor_max ? ' — tự nộp sau ' + a.proctor_max + ' lần' : ''}" style="cursor:pointer;display:block;margin-top:2px"><input type="checkbox" data-cp="proctor" ${a.proctor ? 'checked' : ''}> <span style="color:${a.proctor ? '#92400e' : '#98a2b3'}">🛡 Giám sát${a.proctor && a.proctor_max ? ' (' + a.proctor_max + ')' : ''}</span></label></td><td>${statusPill(a)}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn btn-blue sm" data-x="res">Kết quả</button> <button class="btn btn-outline sm" data-x="view" title="Xem nội dung đề, đáp án và lời giải">👁 Xem đề</button> <button class="btn btn-outline sm" data-x="vars" title="Chỉ định / đổi mã đề, giao thêm hoặc bỏ giao cho từng học sinh">🔀 Mã đề</button> <button class="btn btn-outline sm" data-x="print">In đề</button> <button class="btn btn-outline sm" data-x="edit">Gia hạn</button> <button class="btn btn-outline sm" data-x="close">${a.closed ? 'Mở lại' : 'Đóng'}</button> <button class="btn btn-outline sm" data-x="del" style="color:#b91c1c">Xóa</button></td></tr>`).join('')}</table>`
       : '<div class="empty">Chưa giao bài nào.<br>Vào <a href="teacher-builder.html">AI Copilot</a> để tạo đề từ ngân hàng câu hỏi rồi giao cho lớp.</div>'}</div>`;
   $$('[data-cp]').forEach(i => i.onchange = async () => {   // tick / bỏ tick: bài này có cộng điểm / trừ điểm hay không
     const id = +i.closest('tr').dataset.a, a = list.find(x => x.id === id);
@@ -733,10 +951,12 @@ async function drawAssign() {
     try { await api.patch('/api/assignments/' + id, {[k]: i.checked}); toast(`Bài “${a.title}”: ${i.checked ? 'CÓ' : 'KHÔNG'} ${lab}`); drawAssign(); }
     catch (e) { i.checked = !i.checked; fail(e); }
   });
-  $$('[data-x]').forEach(b => b.onclick = async () => {
+  $$('[data-x]').forEach(b => b.onclick = async e => {
+    e.preventDefault();
     const id = +b.closest('tr').dataset.a, a = list.find(x => x.id === id);
     try {
-      if (b.dataset.x === 'res') await showResults(a);
+      if (b.dataset.x === 'view') { const r = await api.get('/api/assignments/' + id); viewExam(a.title, `${esc(a.class_name)} · ${a.duration_min ? a.duration_min + ' phút' : 'không giới hạn thời gian'}`, r.exam.variations); }
+      else if (b.dataset.x === 'res') await showResults(a);
       else if (b.dataset.x === 'vars') await editVariations(a);
       else if (b.dataset.x === 'print') await printAssignment(a);
       else if (b.dataset.x === 'edit') editAssignment(a);
@@ -754,17 +974,19 @@ async function drawLibrary() {
   view.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px"><h2 style="margin:0;font-size:18px">📚 Kho đề</h2><div class="lb-row"><button class="btn btn-blue sm" id="lib-add">＋ Thêm từ đề đã giao</button><a class="btn btn-outline sm" href="teacher-builder.html">Tạo đề mới</a></div></div>
     <p style="font-size:12px;color:#667085;margin:0 0 10px">Đề cố định thầy cô đưa vào kho cho lớp tự làm, bao nhiêu lần cũng được. Lượt làm không được cộng điểm thưởng. Muốn thêm đề vừa soạn: ở trang tạo đề bấm <b>📚 Đưa vào kho đề…</b>.</p>
     ${list.length ? `<div style="overflow:auto"><table class="tbl" style="min-width:820px"><tr><th>Tên đề · nhóm</th><th>Khối</th><th>Số câu · thời gian</th><th>Lớp</th><th>Mở / đóng</th><th>Lượt làm</th><th></th></tr>
-    ${list.map(x => `<tr data-l="${x.id}" style="${x.hidden ? 'opacity:.6' : ''}"><td><b>${esc(x.title)}</b>${x.hidden ? ' <span class="pill">Đang ẩn</span>' : ''}<br><small style="color:#667085">${esc(x.section || 'Đề luyện tập')}${x.show_answers ? '' : ' · không xem đáp án'}${x.leaderboard ? '' : ' · không xếp hạng'}</small></td>
+    ${list.map(x => `<tr data-l="${x.id}" style="${x.hidden ? 'opacity:.6' : ''}"><td><a href="#" data-x="view" title="Xem đề" style="font-weight:700;color:inherit">${esc(x.title)}</a>${x.hidden ? ' <span class="pill">Đang ẩn</span>' : ''}<br><small style="color:#667085">${esc(x.section || 'Đề luyện tập')}${x.show_answers ? '' : ' · không xem đáp án'}${x.leaderboard ? '' : ' · không xếp hạng'}</small></td>
       <td>${x.grade ? esc(x.grade) : '—'}</td><td>${x.n_questions} câu${x.n_variations > 1 ? ` · ${x.n_variations} mã đề` : ''}<br><small style="color:#667085">${x.duration_min ? x.duration_min + ' phút' : 'Không giới hạn'}</small></td>
       <td>${(x.classes || []).map(k => esc(k.name)).join(', ') || '—'}</td><td style="font-size:12px">${libTime(x.open_at, x.close_at)}</td>
-      <td>${x.attempts} lượt<br><small style="color:#667085">${x.students} học sinh</small></td>
-      <td style="text-align:right;white-space:nowrap"><button class="btn btn-blue sm" data-x="res">Kết quả</button> <button class="btn btn-outline sm" data-x="edit">Sửa</button> <button class="btn btn-outline sm" data-x="hide">${x.hidden ? 'Hiện' : 'Ẩn'}</button> <button class="btn btn-outline sm" data-x="del" style="color:#b91c1c">Xóa</button></td></tr>`).join('')}</table></div>`
+      <td><a href="#" data-x="res" title="Xem kết quả và bài làm của từng học sinh">${x.attempts} lượt</a><br><small style="color:#667085">${x.students} học sinh</small></td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn btn-blue sm" data-x="res">Kết quả</button> <button class="btn btn-outline sm" data-x="view" title="Xem nội dung đề, đáp án và lời giải">👁 Xem đề</button> <button class="btn btn-outline sm" data-x="edit">Sửa</button> <button class="btn btn-outline sm" data-x="hide">${x.hidden ? 'Hiện' : 'Ẩn'}</button> <button class="btn btn-outline sm" data-x="del" style="color:#b91c1c">Xóa</button></td></tr>`).join('')}</table></div>`
       : '<div class="empty">Kho đề đang trống.<br>Bấm “＋ Thêm từ đề đã giao” hoặc tạo đề ở <a href="teacher-builder.html">AI Copilot</a> rồi bấm “Đưa vào kho đề”.</div>'}</div>`;
   $('#lib-add').onclick = () => pickLibraryExam(sections).catch(fail);
-  $$('[data-x]', view).forEach(b => b.onclick = async () => {
+  $$('[data-x]', view).forEach(b => b.onclick = async e => {
+    e.preventDefault();
     const id = +b.closest('tr').dataset.l, x = list.find(z => z.id === id);
     try {
-      if (b.dataset.x === 'res') await libraryResults(x);
+      if (b.dataset.x === 'view') { const r = await api.get('/api/library/' + id); viewExam(x.title, `${esc(x.section || 'Đề luyện tập')} · ${x.duration_min ? x.duration_min + ' phút' : 'không giới hạn thời gian'}`, r.exam.variations); }
+      else if (b.dataset.x === 'res') await libraryResults(x);
       else if (b.dataset.x === 'edit') await window.LBLib.form({heading: 'Sửa đề trong kho', item: x, sections, save: async p => { await api.patch('/api/library/' + id, p); toast('Đã cập nhật'); drawLibrary(); }});
       else if (b.dataset.x === 'hide') { await api.patch('/api/library/' + id, {hidden: !x.hidden}); toast(x.hidden ? 'Đã hiện đề' : 'Đã ẩn đề với học sinh'); drawLibrary(); }
       else if (confirm(`Xóa “${x.title}” khỏi kho đề? Các lượt làm cũ của học sinh vẫn được giữ trong lịch sử tự luyện.`)) { await api.del('/api/library/' + id); toast('Đã xóa khỏi kho'); drawLibrary(); }
@@ -790,12 +1012,13 @@ async function viewPracticeOf(sid, pid) {
 }
 async function libraryResults(x) {
   const R = await api.get(`/api/library/${x.id}/results`), rows = R.rows || [];
-  const m = modal(`<h2>Kết quả · ${esc(R.title || x.title)}</h2><p style="font-size:12px;color:#667085;margin:0 0 8px">${rows.filter(r => r.attempts).length}/${rows.length} học sinh đã làm · bấm số lần để xem bài gần nhất</p>
+  const m = modal(`<h2>Kết quả · ${esc(R.title || x.title)}</h2><p style="font-size:12px;color:#667085;margin:0 0 8px">${rows.filter(r => r.attempts).length}/${rows.length} học sinh đã làm · bấm tên học sinh để xem bài gần nhất, hoặc chọn từng lần làm</p>
     <div style="max-height:56vh;overflow:auto">${rows.length ? `<table class="tbl"><tr><th>Hạng</th><th>Học sinh</th><th>Lớp</th><th>Số lần</th><th>Cao nhất</th><th>Thời gian</th><th>Gần nhất</th><th>Lần cuối</th></tr>
-    ${rows.map((r, i) => `<tr><td>${r.rank != null ? '<b>' + r.rank + '</b>' : '—'}</td><td><b>${esc(r.name)}</b><br><small style="color:#667085">${esc(r.username || '')}</small></td><td>${esc(r.class_name || '')}</td>
-      <td>${r.attempts && (r.practice_ids || []).length ? `<button class="btn btn-outline sm" data-v="${i}" title="Xem bài làm gần nhất">${r.attempts}</button>` : '<span style="color:#98a2b3">0</span>'}</td>
+    ${rows.map((r, i) => `<tr><td>${r.rank != null ? '<b>' + r.rank + '</b>' : '—'}</td><td>${r.attempts && (r.practice_ids || []).length ? `<a href="#" data-v="${i}" title="Xem bài làm gần nhất" style="font-weight:700">${esc(r.name)}</a>` : `<b>${esc(r.name)}</b>`}<br><small style="color:#667085">${esc(r.username || '')}</small></td><td>${esc(r.class_name || '')}</td>
+      <td style="white-space:nowrap">${r.attempts && (r.practice_ids || []).length ? r.practice_ids.slice().reverse().map((pid, k) => `<button class="btn btn-outline sm" data-pv="${i}:${pid}" title="Xem bài làm lần ${k + 1}" style="padding:2px 7px;margin:1px">Lần ${k + 1}</button>`).join('') : '<span style="color:#98a2b3">0</span>'}</td>
       <td>${r.attempts ? '<b>' + fmtScore(r.best10) + '</b>' : '—'}</td><td>${r.best_spent_sec != null ? String(Math.floor(r.best_spent_sec / 60)).padStart(2, '0') + ':' + String(r.best_spent_sec % 60).padStart(2, '0') : '—'}</td><td>${r.attempts ? fmtScore(r.last10) : '—'}</td><td>${r.last_at ? fmtDate(r.last_at) : '—'}</td></tr>`).join('')}</table>` : '<div class="empty">Chưa gắn lớp nào có học sinh.</div>'}</div>`, true);
-  $$('[data-v]', m.b).forEach(b => b.onclick = () => { const r = rows[+b.dataset.v]; viewPracticeOf(r.student_id, r.practice_ids[0]).catch(fail); });
+  $$('[data-v]', m.b).forEach(b => b.onclick = e => { e.preventDefault(); const r = rows[+b.dataset.v]; viewPracticeOf(r.student_id, r.practice_ids[0]).catch(fail); });
+  $$('[data-pv]', m.b).forEach(b => b.onclick = () => { const [i, pid] = b.dataset.pv.split(':').map(Number); viewPracticeOf(rows[i].student_id, pid).catch(fail); });
 }
 function editAssignment(a) {
   const toLocal = ts => { if (!ts) return ''; const d = new Date(ts * 1000), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };

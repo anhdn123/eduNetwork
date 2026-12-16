@@ -56,6 +56,7 @@ STATIC_EXT = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=ut
               ".gz": "application/gzip", ".wasm": "application/wasm", ".webmanifest": "application/manifest+json"}   # .gz: dữ liệu ngôn ngữ OCR (vendor/tesseract/lang)
 TEACHER_ROLES = ("admin", "teacher")
 limiter = security.RateLimiter()
+photo_limiter = security.RateLimiter(limit=60, window=600, lock=300)   # học sinh tải ảnh đề: tối đa 60 ảnh / 10 phút
 web_limiter = security.RateLimiter(limit=40, window=600, lock=300)   # lấy đề từ web: tối đa 40 trang / 10 phút mỗi giáo viên
 
 
@@ -550,7 +551,8 @@ def clean_question(q):
 def drop_image_if_unused(con, img):
     """Chỉ xóa ảnh khi không còn câu hỏi trong ngân hàng nào và không có đề đã giao nào dùng."""
     used = con.execute("SELECT 1 FROM bank WHERE data LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone() or \
-        con.execute("SELECT 1 FROM exams WHERE variations LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone()
+        con.execute("SELECT 1 FROM exams WHERE variations LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone() or \
+        con.execute("SELECT 1 FROM photo_exams WHERE pages LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone()
     if not used:
         con.execute("DELETE FROM images WHERE id=?", (img,))
 
@@ -665,9 +667,21 @@ def check_variations(vs):
                 q["sol"] = clean_html(q["sol"])
             if any(q.get(k) is not None and not valid_img_id(q[k]) for k in ("img", "solImg")):
                 raise ApiError(400, "Có câu hỏi không hợp lệ trong đề (ảnh)")
-        out.append({"code": str(v.get("code") or f"Mã đề {101 + i}")[:30], "name": str(v.get("name") or f"Đề số {i + 1}")[:60],
-                    "desc": str(v.get("desc") or "")[:120], "questions": qs})
+        item = {"code": str(v.get("code") or f"Mã đề {101 + i}")[:30], "name": str(v.get("name") or f"Đề số {i + 1}")[:60],
+                "desc": str(v.get("desc") or "")[:120], "questions": qs}
+        if v.get("pages") is not None:   # đề từ ảnh: các trang ảnh của đề
+            pg = v["pages"]
+            if not isinstance(pg, list) or len(pg) > 30 or not all(valid_img_id(x) for x in pg):
+                raise ApiError(400, "Danh sách trang ảnh của đề không hợp lệ")
+            item["pages"] = list(pg)
+        out.append(item)
     return out
+
+
+def var_pages(v) -> list:
+    """Các trang ảnh của một mã đề (đề từ ảnh); đề thường trả về danh sách rỗng."""
+    pg = v.get("pages") if isinstance(v, dict) else None
+    return pg if isinstance(pg, list) else []
 
 
 def student_avg10(con, sid):
@@ -1159,7 +1173,7 @@ def r_start(c):
         pn = pr.get("n", 0)
     return {"submission_id": sid, "code": v["code"], "title": a["title"], "duration_min": a["duration_min"], "remaining": remain,
             "proctor": {"on": bool(a["proctor"]), "max": a["proctor_max"], "n": pn},
-            "questions": [grading.sanitize_question(q) for q in v["questions"]]}
+            "pages": var_pages(v), "questions": [grading.sanitize_question(q) for q in v["questions"]]}
 
 
 # ---------- Giám sát chống gian lận khi làm bài online ----------
@@ -1267,6 +1281,7 @@ def r_submit(c):
     if can_reveal(a, now):
         res["details"] = grading.reveal_details(qs, details)
         res["questions"] = [grading.sanitize_question(q) for q in qs]
+        res["pages"] = var_pages(ex[sub["variation"]])
     else:
         res["reveal_note"] = reveal_note(a)
     return res
@@ -1297,7 +1312,7 @@ def r_my_review(c):
     reveal = can_reveal(a)
     out = {"title": a["title"], "code": v["code"], "attempt": s["attempt"], "score": s["score"], "max": s["max_score"],
            "score10": score10(s["score"], s["max_score"]), "submitted_at": s["submitted_at"], "late": bool(s["late"]), "reveal": reveal,
-           "questions": [grading.sanitize_question(q) for q in qs],
+           "pages": var_pages(v), "questions": [grading.sanitize_question(q) for q in qs],
            "details": grading.reveal_details(qs, details, manual) if reveal else grading.hide_details(details, manual)}
     if not reveal:
         out["reveal_note"] = reveal_note(a)
@@ -1916,7 +1931,7 @@ def r_practice_topics(c):
 def shuffle_options(q):
     """Đảo phương án A-D (trừ câu có ảnh hoặc phương án kiểu 'cả A và B', 'tất cả các đáp án')."""
     opts = q.get("opts") or []
-    if q.get("t") != "mcq" or q.get("img") or len(opts) < 3 or any(FIXED_OPT.search(str(o)) for o in opts):
+    if q.get("t") != "mcq" or q.get("img") or q.get("photo") or len(opts) < 3 or any(FIXED_OPT.search(str(o)) for o in opts):
         return q
     idx = list(range(len(opts)))
     random.shuffle(idx)
@@ -2018,7 +2033,7 @@ def r_practice_submit(c):
         details = grading.hide_details(details)
     spent = max(0, now - p["started_at"])
     return {"score": sc, "max": mx, "score10": score10(sc, mx), "late": False, "essay": 0, "details": details,
-            "questions": [grading.sanitize_question(q) for q in qs], "bonus": bonus,
+            "pages": json.loads(p["pages"] or "[]"), "questions": [grading.sanitize_question(q) for q in qs], "bonus": bonus,
             "points": new_scheme, "spent_sec": spent, "duration_min": p["duration_min"],
             "overtime": bool(p["duration_min"]) and spent > p["duration_min"] * 60 + 15}
 
@@ -2046,7 +2061,7 @@ def practice_review(p, teacher=False, con=None):
     if not teacher and lib_hides_answers(con, p):
         details = grading.hide_details(details)
     return {"title": p["title"], "score": p["score"], "max": p["max_score"], "score10": score10(p["score"], p["max_score"]),
-            "details": details, "questions": [view(q) for q in qs], "answers": json.loads(p["answers"] or "[]"),
+            "details": details, "pages": json.loads(p["pages"] or "[]"), "questions": [view(q) for q in qs], "answers": json.loads(p["answers"] or "[]"),
             "points": p["scheme"] == 1, "spent_sec": max(0, p["submitted_at"] - p["started_at"]), "duration_min": p["duration_min"]}
 
 
@@ -2303,7 +2318,7 @@ def r_me_mistakes_practice(c):
     if not isinstance(keys, list) or not 1 <= len(keys) <= RETRY_MAX or not all(isinstance(k, str) and 0 < len(k) <= 200 for k in keys):
         raise ApiError(400, f"Hãy chọn từ 1 đến {RETRY_MAX} câu để làm lại")
     by = {m["qkey"]: m for m in collect_mistakes(c.con, c.user["id"])}
-    picked = [by[k] for k in dict.fromkeys(keys) if k in by and by[k]["can_retry"]]   # câu chưa được xem đáp án bị bỏ qua (chấm sẽ làm lộ đáp án)
+    picked = [by[k] for k in dict.fromkeys(keys) if k in by and by[k]["can_retry"] and not by[k]["_q"].get("photo")]   # câu chưa được xem đáp án bị bỏ qua (chấm sẽ làm lộ đáp án)
     if not picked:
         raise ApiError(400, "Không có câu nào được phép làm lại (có thể giáo viên chưa cho xem đáp án của các câu đã chọn)")
     qs = [shuffle_options(m["_q"]) for m in picked]
@@ -2433,6 +2448,17 @@ def r_library_new(c):
     lib_set_classes(con, lid, ids)
     audit(con, c.user["id"], "library_new", f"{title} → {len(ids)} lớp")
     return {"id": lid}
+
+
+@route("GET", r"/api/library/(\d+)", TEACHER_ROLES)
+def r_library_get(c):
+    """Giáo viên xem nội dung đề trong kho (mọi mã đề, kèm đáp án và lời giải)."""
+    l = get_lib(c.con, c.user, int(c.p[0]))
+    e = c.con.execute("SELECT title, subject, grade, topic, variations FROM exams WHERE id=?", (l["exam_id"],)).fetchone()
+    if not e:
+        raise ApiError(404, "Không tìm thấy nội dung đề")
+    return {"item": {"id": l["id"], "title": l["title"], "grade": l["grade"], "section": l["section"], "duration_min": l["duration_min"]},
+            "exam": {"title": e["title"], "subject": e["subject"], "grade": e["grade"], "topic": e["topic"], "variations": json.loads(e["variations"])}}
 
 
 @route("PATCH", r"/api/library/(\d+)", TEACHER_ROLES)
@@ -2646,10 +2672,403 @@ def r_library_start(c):
     code = str(v.get("code") or "Kho đề")
     dur = l["duration_min"]
     now = db.now()
-    cur = c.con.execute("INSERT INTO practice(student_id,title,topics,questions,duration_min,started_at,scheme,lib_id) VALUES(?,?,?,?,?,?,0,?)",
-                        (c.user["id"], l["title"][:200], "[]", json.dumps(qs, ensure_ascii=False), dur, now, l["id"]))
-    return {"id": cur.lastrowid, "title": l["title"], "code": code, "duration_min": dur, "remaining": dur * 60,
+    pages = var_pages(v)
+    cur = c.con.execute("INSERT INTO practice(student_id,title,topics,questions,duration_min,started_at,scheme,lib_id,pages) VALUES(?,?,?,?,?,?,0,?,?)",
+                        (c.user["id"], l["title"][:200], "[]", json.dumps(qs, ensure_ascii=False), dur, now, l["id"], json.dumps(pages)))
+    return {"id": cur.lastrowid, "title": l["title"], "code": code, "duration_min": dur, "remaining": dur * 60, "pages": pages,
             "questions": [grading.sanitize_question(q) for q in qs]}
+
+
+# ---------- đề từ ảnh: giáo viên / học sinh chụp đề giấy; đề chỉ gồm ảnh + phiếu trả lời, giáo viên điền đáp án rồi công bố ----------
+# Câu chưa có đáp án thì không có trường "ans" → grading.has_key = False → không chấm và không tính vào điểm tối đa (giống câu tự luận).
+PHOTO_PARTS = ("mcq", "tf", "short", "essay")
+PHOTO_DEFAULT_LAYOUT = {"mcq": 12, "tf": 4, "short": 6, "essay": 0}
+PHOTO_MAX_Q, PHOTO_MAX_TF, PHOTO_MAX_PAGES, PHOTO_STUDENT_PENDING = 120, 40, 30, 10
+
+
+def photo_layout(raw, base=None) -> dict:
+    out = dict(base or PHOTO_DEFAULT_LAYOUT)
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        raise ApiError(400, "Số câu từng phần không hợp lệ")
+    for k in PHOTO_PARTS:
+        if k in raw:
+            v = raw[k]
+            if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= PHOTO_MAX_Q:
+                raise ApiError(400, f"Số câu phần “{k}” phải là số nguyên từ 0 đến {PHOTO_MAX_Q}")
+            out[k] = v
+    if out["tf"] > PHOTO_MAX_TF:
+        raise ApiError(400, f"Phần đúng/sai tối đa {PHOTO_MAX_TF} câu")
+    if not 1 <= sum(out.values()) <= PHOTO_MAX_Q:
+        raise ApiError(400, f"Đề cần từ 1 đến {PHOTO_MAX_Q} câu")
+    return out
+
+
+def photo_qids(pid, layout) -> list:
+    """[(mã câu, dạng)] đánh số liên tục qua các phần: ph<id>_<k>."""
+    out, k = [], 0
+    for t in PHOTO_PARTS:
+        for _ in range(layout[t]):
+            k += 1
+            out.append((f"ph{pid}_{k}", t))
+    return out
+
+
+def photo_fit_keys(keys, layout, pid) -> dict:
+    """Đưa khóa đáp án đã lưu về đúng kích thước layout (cắt bớt / thêm ô trống)."""
+    keys = keys if isinstance(keys, dict) else {}
+
+    def fit(lst, n, blank):
+        lst = lst if isinstance(lst, list) else []
+        return [lst[i] if i < len(lst) else blank() for i in range(n)]
+    ids = {q for q, _ in photo_qids(pid, layout)}
+    sol = keys.get("sol") if isinstance(keys.get("sol"), dict) else {}
+    return {"mcq": fit(keys.get("mcq"), layout["mcq"], lambda: None),
+            "tf": [x if isinstance(x, list) and len(x) == 4 else [None] * 4 for x in fit(keys.get("tf"), layout["tf"], lambda: [None] * 4)],
+            "short": fit(keys.get("short"), layout["short"], lambda: None),
+            "sol": {k: v for k, v in sol.items() if k in ids and isinstance(v, str) and v}}
+
+
+def photo_merge_keys(old, raw, layout, pid) -> dict:
+    """Ghép khóa đáp án mới (chỉ các phần có gửi) vào khóa cũ; kiểm tra chặt theo kích thước layout."""
+    keys = photo_fit_keys(old, layout, pid)
+    if not isinstance(raw, dict):
+        raise ApiError(400, "Đáp án không hợp lệ")
+    if "mcq" in raw:
+        m = raw["mcq"]
+        if not isinstance(m, list) or len(m) != layout["mcq"] or any(x is not None and (isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 3) for x in m):
+            raise ApiError(400, f"Đáp án trắc nghiệm phải đủ {layout['mcq']} câu, mỗi câu là A–D hoặc để trống")
+        keys["mcq"] = list(m)
+    if "tf" in raw:
+        t = raw["tf"]
+        if not isinstance(t, list) or len(t) != layout["tf"] or any(
+                not isinstance(r, list) or len(r) != 4 or any(x is not None and (isinstance(x, bool) or x not in (0, 1)) for x in r) for r in t):
+            raise ApiError(400, f"Đáp án đúng/sai phải đủ {layout['tf']} câu, mỗi câu 4 ý Đúng, Sai hoặc để trống")
+        keys["tf"] = [list(r) for r in t]
+    if "short" in raw:
+        s = raw["short"]
+        if not isinstance(s, list) or len(s) != layout["short"] or any(x is not None and not isinstance(x, str) for x in s):
+            raise ApiError(400, f"Đáp án trả lời ngắn phải đủ {layout['short']} câu")
+        out = []
+        for x in s:
+            x = (x or "").strip()
+            if len(x) > 40:
+                raise ApiError(400, "Đáp án trả lời ngắn tối đa 40 ký tự")
+            out.append(x or None)
+        keys["short"] = out
+    if "sol" in raw:
+        sol = raw["sol"]
+        if not isinstance(sol, dict):
+            raise ApiError(400, "Lời giải không hợp lệ")
+        ids = {q for q, _ in photo_qids(pid, layout)}
+        clean = {}
+        for k, v in sol.items():
+            if k not in ids:
+                raise ApiError(400, "Lời giải gắn với câu không có trong đề")
+            if v is None or v == "":
+                continue
+            if not isinstance(v, str) or len(v) > 2000:
+                raise ApiError(400, "Lời giải tối đa 2000 ký tự")
+            clean[k] = v
+        keys["sol"] = clean
+    return keys
+
+
+def photo_variation(row) -> dict:
+    """Dựng mã đề từ một dòng photo_exams: câu không có chữ đề (photo:1), có đáp án / lời giải khi giáo viên đã điền."""
+    layout, keys = json.loads(row["layout"]), photo_fit_keys(json.loads(row["keys"] or "{}"), json.loads(row["layout"]), row["id"])
+    qs, idx = [], {t: 0 for t in PHOTO_PARTS}
+    for qid, t in photo_qids(row["id"], layout):
+        i = idx[t]
+        idx[t] += 1
+        q = {"id": qid, "t": t, "q": "", "photo": 1}
+        if t == "mcq":
+            q["opts"] = ["A", "B", "C", "D"]
+            if keys["mcq"][i] is not None:
+                q["ans"] = keys["mcq"][i]
+        elif t == "tf":
+            q["sts"] = ["a)", "b)", "c)", "d)"]
+            if all(x in (0, 1) for x in keys["tf"][i]):
+                q["ans"] = list(keys["tf"][i])
+        elif t == "short" and keys["short"][i]:
+            q["ans"] = keys["short"][i]
+        if t != "essay" and keys["sol"].get(qid):
+            q["sol"] = clean_html(keys["sol"][qid])
+        qs.append(q)
+    return {"code": "Đề ảnh", "name": row["title"][:60], "desc": "", "pages": json.loads(row["pages"] or "[]"), "questions": qs}
+
+
+def photo_marker(pid) -> str:
+    return f'%"ph{pid}\\_1"%'   # mã câu đầu tiên của đề luôn có trong mọi bản sao (LIKE … ESCAPE '\')
+
+
+def photo_pages(con, raw, allowed):
+    """Danh sách trang ảnh hợp lệ: 1–30 mã ảnh do những người trong `allowed` tải lên."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= PHOTO_MAX_PAGES:
+        raise ApiError(400, f"Đề cần từ 1 đến {PHOTO_MAX_PAGES} trang ảnh")
+    out = []
+    for x in raw:
+        if not valid_img_id(x):
+            raise ApiError(400, "Có trang ảnh không hợp lệ")
+        r = con.execute("SELECT owner_id FROM images WHERE id=?", (x,)).fetchone()
+        if not r or r["owner_id"] not in allowed:
+            raise ApiError(400, "Có trang ảnh không hợp lệ hoặc không phải ảnh do bạn tải lên")
+        if x not in out:
+            out.append(x)
+    return out
+
+
+def photo_copies(con, pid) -> list:
+    """Mọi dòng exams chứa đề ảnh này (đề đưa vào kho, bài đã giao)."""
+    return con.execute("SELECT id, variations FROM exams WHERE variations LIKE ? ESCAPE '\\'", (photo_marker(pid),)).fetchall()
+
+
+def photo_usage(con, pid):
+    """(mã các exams chứa đề, số lượt nộp bài giao, số lượt làm trong kho / tự luyện)."""
+    eids = [e["id"] for e in photo_copies(con, pid)]
+    subs = con.execute(f"SELECT COUNT(*) n FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE a.exam_id IN ({','.join('?' * len(eids))})", eids).fetchone()["n"] if eids else 0
+    att = con.execute("SELECT COUNT(*) n FROM practice WHERE questions LIKE ? ESCAPE '\\'", (photo_marker(pid),)).fetchone()["n"]
+    return eids, subs, att
+
+
+def photo_dict(con, r, full=False) -> dict:
+    layout = json.loads(r["layout"])
+    keys = photo_fit_keys(json.loads(r["keys"] or "{}"), layout, r["id"])
+    n_keyed = sum(1 for x in keys["mcq"] if x is not None) + sum(1 for x in keys["tf"] if all(y in (0, 1) for y in x)) + sum(1 for x in keys["short"] if x)
+    eids, subs, att = photo_usage(con, r["id"])
+    lids = [x["id"] for x in con.execute(f"SELECT id FROM library WHERE exam_id IN ({','.join('?' * len(eids))}) ORDER BY id", eids).fetchall()] if eids else []
+    fs = None
+    if r["created_by"] != r["owner_id"]:
+        u = con.execute("SELECT u.name, k.name cname FROM users u LEFT JOIN classes k ON k.id=u.class_id WHERE u.id=?", (r["created_by"],)).fetchone()
+        fs = {"name": u["name"] if u else "", "class_name": (u["cname"] if u else None) or ""}
+    pages = json.loads(r["pages"] or "[]")
+    d = {"id": r["id"], "title": r["title"], "grade": r["grade"], "subject": r["subject"], "n_pages": len(pages), "layout": layout,
+         "n_questions": sum(layout.values()), "n_keyed": n_keyed, "status": r["status"], "from_student": fs, "note": r["note"], "exam_id": r["exam_id"],
+         "library_ids": lids, "used": {"submissions": subs, "attempts": att}, "created_at": r["created_at"], "updated_at": r["updated_at"]}
+    if full:
+        d.update({"pages": pages, "keys": keys, "variation": photo_variation(r)})
+    return d
+
+
+def get_photo(con, user, pid):
+    r = con.execute("SELECT * FROM photo_exams WHERE id=?", (pid,)).fetchone()
+    if not r or (user["role"] != "admin" and r["owner_id"] != user["id"]):
+        raise ApiError(404, "Không tìm thấy đề từ ảnh")
+    return r
+
+
+@route("POST", "/api/photo-exams/img", ("admin", "teacher", "student"))
+def r_photo_img(c):
+    """Tải một trang ảnh đề (JPEG/PNG, tối đa 3 MB). Học sinh bị giới hạn 60 ảnh / 10 phút."""
+    key = f"photo:{c.user['id']}"
+    if c.user["role"] == "student":
+        wait = photo_limiter.blocked(key)
+        if wait:
+            raise ApiError(429, f"Bạn tải quá nhiều ảnh trong thời gian ngắn — thử lại sau {wait} giây")
+    data = c.body.get("data") or ""
+    m = re.fullmatch(r"data:(image/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)", data) if isinstance(data, str) else None
+    if not m:
+        raise ApiError(400, "Ảnh không hợp lệ (chỉ nhận JPEG/PNG)")
+    try:
+        raw = base64.b64decode(m.group(2))
+    except ValueError:
+        raise ApiError(400, "Ảnh không hợp lệ (chỉ nhận JPEG/PNG)")
+    if len(raw) > 3 * 1024 * 1024:
+        raise ApiError(400, "Ảnh quá lớn (tối đa 3 MB)")
+    if c.user["role"] == "student":
+        photo_limiter.fail(key)   # đếm mọi lần tải
+    iid = secrets.token_hex(12)
+    c.con.execute("INSERT INTO images(id,owner_id,mime,data,created_at) VALUES(?,?,?,?,?)", (iid, c.user["id"], m.group(1), raw, db.now()))
+    return {"id": iid}
+
+
+@route("GET", "/api/photo-exams", TEACHER_ROLES)
+def r_photo_list(c):
+    u = c.user
+    rows = c.con.execute("SELECT * FROM photo_exams" + ("" if u["role"] == "admin" else " WHERE owner_id=?") + " ORDER BY created_at DESC, id DESC",
+                         () if u["role"] == "admin" else (u["id"],)).fetchall()
+    return {"items": [photo_dict(c.con, r) for r in rows]}
+
+
+@route("GET", "/api/photo-exams/mine", ("student",))
+def r_photo_mine(c):
+    rows = c.con.execute("SELECT * FROM photo_exams WHERE created_by=? ORDER BY created_at DESC, id DESC", (c.user["id"],)).fetchall()
+    return {"items": [{"id": r["id"], "title": r["title"], "n_pages": len(json.loads(r["pages"] or "[]")), "n_questions": sum(json.loads(r["layout"]).values()),
+                       "status": r["status"], "created_at": r["created_at"]} for r in rows]}
+
+
+@route("POST", "/api/photo-exams", ("admin", "teacher", "student"))
+def r_photo_new(c):
+    b, con, u = c.body, c.con, c.user
+    title = need_str(b, "title", 150)
+    subject, note = need_str(b, "subject", 60, False), need_str(b, "note", 500, False)
+    grade = need_str(b, "grade", 4, False)
+    if grade and grade not in ("6", "7", "8", "9", "10", "11", "12"):
+        raise ApiError(400, "Khối phải từ 6 đến 12")
+    layout = photo_layout(b.get("layout"))
+    pages = photo_pages(con, b.get("pages"), {u["id"]})
+    if u["role"] == "student":
+        if not u["class_id"]:
+            raise ApiError(400, "Bạn chưa thuộc lớp nào")
+        cls = con.execute("SELECT owner_id FROM classes WHERE id=?", (u["class_id"],)).fetchone()
+        if not cls:
+            raise ApiError(400, "Bạn chưa thuộc lớp nào")
+        if con.execute("SELECT COUNT(*) n FROM photo_exams WHERE created_by=? AND status='submitted'", (u["id"],)).fetchone()["n"] >= PHOTO_STUDENT_PENDING:
+            raise ApiError(400, f"Bạn đang có {PHOTO_STUDENT_PENDING} đề chờ thầy cô; hãy chờ thầy cô xử lý hoặc xóa bớt")
+        owner, status = cls["owner_id"], "submitted"
+    else:
+        owner, status = u["id"], "draft"
+    now = db.now()
+    pid = con.execute("INSERT INTO photo_exams(owner_id,created_by,title,subject,grade,pages,layout,keys,note,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (owner, u["id"], title, subject, grade, json.dumps(pages), json.dumps(layout), "{}", note, status, now, now)).lastrowid
+    con.execute("UPDATE photo_exams SET keys=? WHERE id=?", (json.dumps(photo_fit_keys({}, layout, pid), ensure_ascii=False), pid))
+    audit(con, u["id"], "photo_new", f"{title} (#{pid}, {len(pages)} trang)" + (" · học sinh gửi" if status == "submitted" else ""))
+    return {"id": pid}
+
+
+@route("GET", r"/api/photo-exams/(\d+)", TEACHER_ROLES)
+def r_photo_get(c):
+    return photo_dict(c.con, get_photo(c.con, c.user, int(c.p[0])), full=True)
+
+
+def _photo_apply(q, nq):
+    for k in ("ans", "sol"):
+        if k in nq:
+            q[k] = nq[k]
+        else:
+            q.pop(k, None)
+    q.pop("aiAns", None)   # đáp án đã được giáo viên xác nhận
+
+
+def photo_sync(con, pid, old_var, new_var, structural) -> dict:
+    """Đẩy đáp án / lời giải mới của đề ảnh vào mọi bản sao (đề kho, bài đã giao, lượt làm) và chấm lại.
+    structural (đổi trang / số câu, chỉ khi chưa có ai làm): thay nguyên mã đề ở mọi bản sao."""
+    out = {"submissions": 0, "practice": 0, "changed": 0}
+    old = {q["id"]: q for q in old_var["questions"]}
+    changes = {q["id"]: q for q in new_var["questions"] if q["id"] in old and (old[q["id"]].get("ans"), old[q["id"]].get("sol")) != (q.get("ans"), q.get("sol"))}
+    if not structural and not changes:
+        return out
+    prefix = f"ph{pid}_"
+    for e in photo_copies(con, pid):
+        vs, hit = json.loads(e["variations"]), set()
+        for vi, v in enumerate(vs):
+            qs = v.get("questions", [])
+            if not any(str(q.get("id", "")).startswith(prefix) for q in qs):
+                continue
+            if structural:
+                vs[vi] = {**new_var, "code": v.get("code", new_var["code"]), "name": v.get("name", new_var["name"])}
+                continue
+            for q in qs:
+                if q.get("id") in changes:
+                    _photo_apply(q, changes[q["id"]])
+                    hit.add(vi)
+        if not structural and not hit:
+            continue
+        con.execute("UPDATE exams SET variations=? WHERE id=?", (json.dumps(vs, ensure_ascii=False), e["id"]))
+        if structural:
+            continue
+        for s in con.execute("SELECT s.* FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE a.exam_id=? AND s.submitted_at IS NOT NULL", (e["id"],)).fetchall():
+            if s["variation"] not in hit:
+                continue
+            sc, mx, details = grading.grade(vs[s["variation"]]["questions"], json.loads(s["answers"] or "[]"), reveal=False)   # chấm lại đúng cách lúc nộp bài
+            con.execute("UPDATE submissions SET score=?, max_score=?, details=? WHERE id=?", (sc, mx, json.dumps(details, ensure_ascii=False), s["id"]))
+            sc2, mx2 = recompute_score(con, con.execute("SELECT * FROM submissions WHERE id=?", (s["id"],)).fetchone())   # cộng lại điểm giáo viên chấm tay
+            out["submissions"] += 1
+            if abs(sc2 - (s["score"] or 0)) > 1e-9 or mx2 != s["max_score"]:
+                out["changed"] += 1
+    if structural:
+        return out
+    for p in con.execute("SELECT * FROM practice WHERE questions LIKE ? ESCAPE '\\'", (photo_marker(pid),)).fetchall():
+        qs, hit = json.loads(p["questions"]), False
+        for q in qs:
+            if q.get("id") in changes:
+                _photo_apply(q, changes[q["id"]])
+                hit = True
+        if not hit:
+            continue
+        out["practice"] += 1
+        if p["submitted_at"]:
+            if regrade_practice(con, p, qs):
+                out["changed"] += 1
+        else:
+            con.execute("UPDATE practice SET questions=? WHERE id=?", (json.dumps(qs, ensure_ascii=False), p["id"]))
+    return out
+
+
+@route("PATCH", r"/api/photo-exams/(\d+)", TEACHER_ROLES)
+def r_photo_patch(c):
+    r, b, con = get_photo(c.con, c.user, int(c.p[0])), c.body, c.con
+    sets = {}
+    if "title" in b:
+        sets["title"] = need_str(b, "title", 150)
+    if "subject" in b:
+        sets["subject"] = need_str(b, "subject", 60, False)
+    if "grade" in b:
+        g = need_str(b, "grade", 4, False)
+        if g and g not in ("6", "7", "8", "9", "10", "11", "12"):
+            raise ApiError(400, "Khối phải từ 6 đến 12")
+        sets["grade"] = g
+    if "note" in b:
+        sets["note"] = need_str(b, "note", 500, False)
+    old_layout, old_pages = json.loads(r["layout"]), json.loads(r["pages"] or "[]")
+    layout = photo_layout(b["layout"], old_layout) if "layout" in b else old_layout
+    pages = photo_pages(con, b["pages"], {c.user["id"], r["created_by"], r["owner_id"]}) if "pages" in b else old_pages
+    structural = layout != old_layout or pages != old_pages
+    if structural:
+        _, subs, att = photo_usage(con, r["id"])
+        if subs or att:
+            raise ApiError(409, "Đề này đã có học sinh làm bài nên không đổi được trang ảnh hoặc số câu (vẫn sửa được đáp án)")
+        sets["layout"], sets["pages"] = json.dumps(layout), json.dumps(pages)
+    old_keys = json.loads(r["keys"] or "{}")
+    if "keys" in b:
+        keys = photo_merge_keys(old_keys, b["keys"], layout, r["id"])
+    else:
+        keys = photo_fit_keys(old_keys, layout, r["id"])
+    sets["keys"] = json.dumps(keys, ensure_ascii=False)
+    sets["updated_at"] = db.now()
+    old_var = photo_variation(r)
+    con.execute("UPDATE photo_exams SET " + ",".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), r["id"]))
+    new_var = photo_variation(con.execute("SELECT * FROM photo_exams WHERE id=?", (r["id"],)).fetchone())
+    res = photo_sync(con, r["id"], old_var, new_var, structural)
+    audit(con, c.user["id"], "photo_edit", f"{sets.get('title', r['title'])} (#{r['id']}) · chấm lại {res['submissions']} bài, {res['practice']} lượt")
+    return {"ok": True, "regraded": res}
+
+
+@route("DELETE", r"/api/photo-exams/(\d+)", ("admin", "teacher", "student"))
+def r_photo_del(c):
+    con, u = c.con, c.user
+    r = con.execute("SELECT * FROM photo_exams WHERE id=?", (int(c.p[0]),)).fetchone()
+    if u["role"] == "student":
+        if not r or r["created_by"] != u["id"]:
+            raise ApiError(404, "Không tìm thấy đề từ ảnh")
+        if r["status"] != "submitted":
+            raise ApiError(403, "Đề đã được thầy cô xử lý nên không xóa được")
+    elif not r or (u["role"] != "admin" and r["owner_id"] != u["id"]):
+        raise ApiError(404, "Không tìm thấy đề từ ảnh")
+    con.execute("DELETE FROM photo_exams WHERE id=?", (r["id"],))
+    for img in json.loads(r["pages"] or "[]"):   # đề đã giao / đã vào kho vẫn dùng ảnh nên ảnh được giữ lại
+        if valid_img_id(img):
+            drop_image_if_unused(con, img)
+    audit(con, u["id"], "photo_delete", f"{r['title']} (#{r['id']})")
+    return {"ok": True}
+
+
+@route("POST", r"/api/photo-exams/(\d+)/exam", TEACHER_ROLES)
+def r_photo_exam(c):
+    """Công bố đề: dựng (hoặc cập nhật) dòng exams của đề ảnh để giao bài / đưa vào kho."""
+    r, con = get_photo(c.con, c.user, int(c.p[0])), c.con
+    var = photo_variation(r)
+    blob = json.dumps([var], ensure_ascii=False)
+    eid = r["exam_id"]
+    if eid and con.execute("SELECT 1 FROM exams WHERE id=?", (eid,)).fetchone():
+        con.execute("UPDATE exams SET title=?, subject=?, grade=?, variations=? WHERE id=?", (r["title"], r["subject"], r["grade"], blob, eid))
+    else:
+        eid = con.execute("INSERT INTO exams(owner_id,title,subject,grade,topic,variations,created_at) VALUES(?,?,?,?,?,?,?)",
+                          (r["owner_id"], r["title"], r["subject"], r["grade"], "", blob, db.now())).lastrowid
+    con.execute("UPDATE photo_exams SET exam_id=?, status='published', updated_at=? WHERE id=?", (eid, db.now(), r["id"]))
+    audit(con, c.user["id"], "photo_publish", f"{r['title']} (#{r['id']}) → đề {eid}")
+    return {"exam_id": eid, "variations": [var]}
 
 
 # ---------- điểm cộng tự luyện tập ----------
@@ -3591,6 +4010,192 @@ def r_web_fetch(c):
     return {**res, "url": final, "text": res["text"][:400_000]}
 
 
+# ---------- Tài liệu tham khảo: kho link giáo viên ghim / học sinh đề xuất (máy chủ chỉ lưu link, không tải link, không gọi ra ngoài) ----------
+REFS_ROLES = ("admin", "teacher", "student")
+REF_STUDENT_PLATFORMS = ("youtube", "tiktok", "facebook")
+REF_FIELDS = "id, url, platform, title, author, subject, grade, topic, note, status, created_at, suggested_by"
+REF_TRACKING = {"fbclid", "_r", "_t", "is_from_webapp"}
+
+
+def ref_host_is(host, dom):
+    return host == dom or host.endswith("." + dom)
+
+
+def ref_normalize(url):
+    """https, bỏ tham số theo dõi (utm_*, fbclid, _r, _t, is_from_webapp), bỏ #fragment và dấu / thừa cuối đường dẫn."""
+    u = urllib.parse.urlsplit(url.strip())
+    q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if not k.lower().startswith("utm_") and k.lower() not in REF_TRACKING]
+    return urllib.parse.urlunsplit(("https", u.netloc.lower(), u.path if u.path == "/" else u.path.rstrip("/"), urllib.parse.urlencode(q), ""))
+
+
+def ref_platform(url):
+    h = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if ref_host_is(h, "youtube.com") or h == "youtu.be":
+        return "youtube"
+    if ref_host_is(h, "tiktok.com"):
+        return "tiktok"
+    if ref_host_is(h, "facebook.com") or h == "fb.watch" or ref_host_is(h, "fb.com"):
+        return "facebook"
+    return "web"
+
+
+def ref_yt_id(url):
+    u = urllib.parse.urlsplit(url)
+    h = (u.hostname or "").lower()
+    m = None
+    if h == "youtu.be":
+        m = re.match(r"^/([\w-]{11})$", u.path)
+    elif ref_host_is(h, "youtube.com"):
+        m = re.match(r"^/(?:embed|shorts|live)/([\w-]{11})$", u.path)
+        v = urllib.parse.parse_qs(u.query).get("v")
+        if not m and u.path == "/watch" and v and re.fullmatch(r"[\w-]{11}", v[0]):
+            return v[0]
+    return m.group(1) if m else None
+
+
+def ref_public_host(host):
+    """Chỉ kiểm tra cú pháp tên máy (không phân giải DNS, vì máy chủ không tải link): chặn localhost, tên nội bộ và IP không công cộng."""
+    import ipaddress
+    host = host.rstrip(".").lower()
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+        return ip.is_global and not ip.is_multicast
+    except ValueError:
+        pass
+    return "." in host and not host.endswith((".local", ".localhost", ".internal", ".lan", ".home", ".corp", ".intranet")) and host != "localhost"
+
+
+def ref_check_url(url, student):
+    """Chuẩn hóa + kiểm tra link ghim/đề xuất. Trả (url, platform). Học sinh: chỉ youtube/tiktok/facebook. Giáo viên: host công cộng bất kỳ."""
+    if not isinstance(url, str) or not url.strip() or len(url) > 1000:
+        raise ApiError(400, "Link không hợp lệ")
+    u = urllib.parse.urlsplit(url.strip())
+    if u.scheme != "https" or not u.hostname or u.username or u.password:
+        raise ApiError(400, "Chỉ nhận link bắt đầu bằng https://")
+    try:
+        port = u.port
+    except ValueError:
+        raise ApiError(400, "Link không hợp lệ")
+    if port not in (None, 443):
+        raise ApiError(400, "Chỉ nhận link ở cổng chuẩn")
+    if not ref_public_host(u.hostname):
+        raise ApiError(400, "Không nhận link tới máy trong mạng nội bộ")
+    url = ref_normalize(url)
+    plat = ref_platform(url)
+    if student and plat not in REF_STUDENT_PLATFORMS:
+        raise ApiError(400, "Chỉ nhận link YouTube, TikTok hoặc Facebook")
+    return url, plat
+
+
+def ref_dict(r, mine_uid=None, names=None):
+    d = {"id": r["id"], "url": r["url"], "platform": r["platform"], "title": r["title"], "author": r["author"],
+         "subject": r["subject"], "grade": r["grade"], "topic": r["topic"], "note": r["note"], "status": r["status"], "created_at": r["created_at"]}
+    if r["platform"] == "youtube":
+        d["yt_id"] = ref_yt_id(r["url"])
+    if mine_uid is not None:
+        d["mine"] = r["suggested_by"] == mine_uid
+    if names is not None and r["suggested_by"]:
+        d["suggested_by_name"], d["suggested_by_class"] = names.get(r["suggested_by"], ("", ""))
+    return d
+
+
+def ref_grade(v):
+    v = "" if v is None else str(v).strip()
+    if v and (not v.isdigit() or not 1 <= int(v) <= 12):
+        raise ApiError(400, "Khối phải từ 1 đến 12")
+    return v
+
+
+@route("GET", "/api/refs/links", REFS_ROLES)
+def r_refs_links(c):
+    qs = c.query
+    subject, grade, topic, status = (str(qs.get(k) or "").strip() for k in ("subject", "grade", "topic", "status"))
+    where, args = [], []
+    student = c.user["role"] == "student"
+    if student:
+        owner = my_class(c)["owner_id"]
+        where.append("((owner_id=? AND status='pinned') OR suggested_by=?)")
+        args += [owner, c.user["id"]]
+    else:
+        where.append("owner_id=?")
+        args.append(c.user["id"])
+    for col, v in (("subject", subject), ("grade", grade), ("status", status)):
+        if v:
+            where.append(f"{col}=?")
+            args.append(v)
+    rows = c.con.execute(f"SELECT {REF_FIELDS} FROM ref_links WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT 1000", args).fetchall()
+    topics = sorted({r["topic"] for r in rows if r["topic"]})
+    if topic:
+        rows = [r for r in rows if r["topic"] == topic]
+    names = None
+    if not student:
+        ids = {r["suggested_by"] for r in rows if r["suggested_by"]}
+        names = {}
+        for i in ids:
+            u = c.con.execute("SELECT u.name, k.name AS cn FROM users u LEFT JOIN classes k ON k.id=u.class_id WHERE u.id=?", (i,)).fetchone()
+            names[i] = (u["name"], u["cn"] or "") if u else ("", "")
+    return {"items": [ref_dict(r, c.user["id"] if student else None, names) for r in rows], "topics": topics}
+
+
+@route("POST", "/api/refs/links", REFS_ROLES)
+def r_refs_link_add(c):
+    b = c.body
+    student = c.user["role"] == "student"
+    url, plat = ref_check_url(b.get("url"), student)
+    if student:
+        owner = my_class(c)["owner_id"]
+        if c.con.execute("SELECT COUNT(*) FROM ref_links WHERE suggested_by=? AND status='suggested'", (c.user["id"],)).fetchone()[0] >= 20:
+            raise ApiError(400, "Bạn đang có 20 đề xuất chờ duyệt — hãy đợi thầy cô duyệt bớt")
+    else:
+        owner = c.user["id"]
+    if c.con.execute("SELECT 1 FROM ref_links WHERE owner_id=? AND url=?", (owner, url)).fetchone():
+        raise ApiError(409, "Link này đã có trong kho")
+    t = db.now()
+    cur = c.con.execute(
+        "INSERT INTO ref_links(owner_id,suggested_by,url,platform,title,author,subject,grade,topic,note,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (owner, c.user["id"] if student else None, url, plat, need_str(b, "title", 300, False), need_str(b, "author", 200, False), need_str(b, "subject", 40, False), ref_grade(b.get("grade")), need_str(b, "topic", 80, False),
+         need_str(b, "note", 500, False), "suggested" if student else "pinned", t, t))
+    audit(c.con, c.user["id"], "ref_suggest" if student else "ref_pin", f"{plat} #{cur.lastrowid}")
+    return {"id": cur.lastrowid, "status": "suggested" if student else "pinned", "platform": plat}
+
+
+def ref_get_owned(c, rid):
+    r = c.con.execute("SELECT * FROM ref_links WHERE id=?", (rid,)).fetchone()
+    if not r or (r["owner_id"] != c.user["id"] and c.user["role"] != "admin"):
+        raise ApiError(404, "Không tìm thấy link")
+    return r
+
+
+@route("PATCH", r"/api/refs/links/(\d+)", TEACHER_ROLES)
+def r_refs_link_edit(c):
+    r = ref_get_owned(c, int(c.p[0]))
+    b = c.body
+    status = b.get("status", r["status"])
+    if status not in ("pinned", "rejected"):
+        raise ApiError(400, "Trạng thái không hợp lệ")
+    f = {k: (need_str(b, k, n, False) if k in b else r[k]) for k, n in (("title", 300), ("subject", 40), ("topic", 80), ("note", 500))}
+    grade = ref_grade(b.get("grade")) if "grade" in b else r["grade"]
+    c.con.execute("UPDATE ref_links SET status=?, title=?, subject=?, grade=?, topic=?, note=?, updated_at=? WHERE id=?",
+                  (status, f["title"], f["subject"], grade, f["topic"], f["note"], db.now(), r["id"]))
+    if status != r["status"]:
+        audit(c.con, c.user["id"], "ref_review", f"#{r['id']} {r['status']}→{status}")
+    return {"ok": True, "id": r["id"], "status": status}
+
+
+@route("DELETE", r"/api/refs/links/(\d+)", REFS_ROLES)
+def r_refs_link_del(c):
+    rid = int(c.p[0])
+    if c.user["role"] == "student":
+        r = c.con.execute("SELECT id FROM ref_links WHERE id=? AND suggested_by=? AND status='suggested'", (rid, c.user["id"])).fetchone()
+        if not r:
+            raise ApiError(404, "Không tìm thấy đề xuất (chỉ xóa được đề xuất của bạn đang chờ duyệt)")
+    else:
+        ref_get_owned(c, rid)
+    c.con.execute("DELETE FROM ref_links WHERE id=?", (rid,))
+    audit(c.con, c.user["id"], "ref_delete", f"#{rid}")
+    return {"ok": True}
+
+
 @route("GET", "/api/share-targets", TEACHER_ROLES)
 def r_share_targets(c):
     return share_targets(c.con, c.user)
@@ -3861,7 +4466,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
                 raise ApiError(403, "Nguồn yêu cầu không hợp lệ")
-            if n > MAX_JSON and not (path in ("/api/posts", "/api/img") or path.startswith("/api/bank") or (method == "PATCH" and path.startswith("/api/posts/"))):
+            if n > MAX_JSON and not (path in ("/api/posts", "/api/img", "/api/photo-exams/img") or path.startswith("/api/bank") or (method == "PATCH" and path.startswith("/api/posts/"))):
                 raise ApiError(413, "Dữ liệu gửi lên quá lớn")
             if raw:
                 try:

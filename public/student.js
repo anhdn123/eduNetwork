@@ -5,6 +5,8 @@ const {$, $$, esc, toast, modal, api, fmtDate, fmtScore} = LB;
 await LB.ready;
 const me = LB.me;
 
+const phPg = r => r && (r.pages || (r.variation && r.variation.pages)) || undefined;   // đề ảnh: các trang ảnh để xem lại
+
 async function draw() {
   let list, res;
   try { [list, res] = await Promise.all([api.get('/api/assignments'), api.get('/api/my-results')]); } catch (e) { return toast(e.message); }
@@ -93,7 +95,7 @@ async function review(a, subId) {
       <div style="font-size:12px;color:#475467">Lần làm thứ ${r.attempt} · nộp lúc ${fmtDate(r.submitted_at)} · đúng ${fmtScore(r.score)}/${r.max} câu chấm tự động${r.late ? ' · <b style="color:#b91c1c">nộp trễ</b>' : ''}</div></div>
     ${r.reveal ? '<div class="lb-note">Câu <b style="color:#166534">viền xanh</b> là làm đúng, <b style="color:#b91c1c">viền đỏ</b> là làm sai. Đọc kỹ đáp án đúng và <b>📘 lời giải chi tiết</b> để biết mình sai ở đâu.</div>'
       : `<div class="lb-note" style="background:#fff7ed;border-color:#fed7aa;color:#9a3412">${esc(r.reveal_note || 'Giáo viên chưa cho xem đáp án.')} Hiện bạn xem được bài làm của mình và câu nào đúng/sai.</div>`}
-    <div>${LBX.reviewHTML(r.questions, r.details, undefined, r.reveal ? rep : undefined)}</div>`, true);
+    <div>${LBX.reviewHTML(r.questions, r.details, undefined, r.reveal ? rep : undefined, undefined, phPg(r))}</div>`, true);
   $$('[data-sub]', m.b).forEach(b => b.onclick = () => review(a, +b.dataset.sub).catch(e => toast(e.message)));
   if (r.reveal) attachReports(m.b, {source: 'assignment', source_id: id, questions: r.questions, details: r.details, redraw: () => { m.close(); review(a, id).catch(e => toast(e.message)); }});
 }
@@ -209,7 +211,7 @@ async function drawPractice() {
   $$('[data-v]', host).forEach(b => b.onclick = async () => {
     try {
       const pid = +b.closest('tr').dataset.s, r = await api.get('/api/practice/' + pid), rep = await reportMap('practice', pid);
-      const m = modal(`<h2>${esc(r.title)}</h2><p style="font-size:13px">${r.points ? `Điểm: <b>${fmtScore(r.score)}</b>/${fmtScore(r.max)} (thang 10: ${fmtScore(r.score10)})` : `Điểm: <b>${fmtScore(r.score10)}</b>/10 · đúng ${fmtScore(r.score)}/${r.max} câu`} · thời gian ${mmss(r.spent_sec || 0)}${r.duration_min ? ` / ${r.duration_min} phút` : ''}</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, undefined, rep)}</div>`, true);
+      const m = modal(`<h2>${esc(r.title)}</h2><p style="font-size:13px">${r.points ? `Điểm: <b>${fmtScore(r.score)}</b>/${fmtScore(r.max)} (thang 10: ${fmtScore(r.score10)})` : `Điểm: <b>${fmtScore(r.score10)}</b>/10 · đúng ${fmtScore(r.score)}/${r.max} câu`} · thời gian ${mmss(r.spent_sec || 0)}${r.duration_min ? ` / ${r.duration_min} phút` : ''}</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, undefined, rep, undefined, phPg(r))}</div>`, true);
       attachReports(m.b, {source: 'practice', source_id: pid, questions: r.questions, details: r.details, redraw: () => { m.close(); b.click(); }});
     } catch (e) { toast(e.message); }
   });
@@ -230,10 +232,14 @@ async function drawLibrary() {
   if (libGrade === null || !tabs.includes(libGrade)) libGrade = grades.includes(String(me.class_grade)) ? String(me.class_grade) : tabs[0] || 'all';
   host.innerHTML = `<div class="lib">
     <h2 class="lib-title">Kho đề</h2><p class="lib-sub">Đề do thầy cô soạn sẵn, bạn tự làm bao nhiêu lần cũng được. Nộp bài xong có điểm, đáp án và lời giải (nếu thầy cô cho xem).</p>
+    <div class="ph-send"><button type="button" class="btn btn-blue sm" id="ph-send">📷 Gửi đề cho thầy cô</button><span class="muted">Chụp đề giấy gửi thầy cô; thầy cô điền đáp án rồi công bố cho cả lớp làm.</span></div>
     ${items.length ? `<div class="lib-tabs">${tabs.map(g => `<button type="button" data-g="${esc(g)}" class="${g === libGrade ? 'on' : ''}">${g === 'all' ? 'Tất cả' : 'Khối ' + esc(g)}</button>`).join('')}</div>
     <input type="search" class="lib-search" id="lib-q" placeholder="Tìm đề theo tên, ví dụ: đề số 3" value="${esc(libQ)}" autocomplete="off">
     <div id="lib-list"></div>` : '<div class="card empty">Thầy cô chưa đưa đề nào vào kho cho lớp của bạn.<br>Khi có đề mới, đề sẽ hiện ở đây.</div>'}
-    <p class="lib-note">Đề mới được thêm khi thầy cô đưa vào kho. Nếu đề đang đóng, hãy chờ đến giờ mở.</p></div>`;
+    <p class="lib-note">Đề mới được thêm khi thầy cô đưa vào kho. Nếu đề đang đóng, hãy chờ đến giờ mở.</p>
+    <div id="ph-mine"></div></div>`;
+  $('#ph-send', host).onclick = () => photoForm();
+  drawPhotoMine();
   if (!items.length) return;
   const row = x => {
     const st = x.status === 'open' ? '<span class="lib-pill open">Đang mở</span>' : x.status === 'soon' ? `<span class="lib-pill soon">Chưa mở${x.open_at ? ' · mở lúc ' + fmtLibTime(x.open_at) : ''}</span>` : '<span class="lib-pill closed">Đã đóng</span>';
@@ -255,6 +261,44 @@ async function drawLibrary() {
   $$('.lib-tabs [data-g]', host).forEach(b => b.onclick = () => { libGrade = b.dataset.g; $$('.lib-tabs [data-g]', host).forEach(x => x.classList.toggle('on', x === b)); drawList(); });
   $('#lib-q', host).oninput = e => { libQ = e.target.value; drawList(); };
   drawList();
+}
+/* ---------- Gửi đề chụp ảnh cho thầy cô ---------- */
+function photoForm() {
+  let pages = [];
+  const L = {mcq: 12, tf: 4, short: 6, essay: 0};
+  const m = modal(`<h2>📷 Gửi đề cho thầy cô</h2>
+    <p class="muted" style="font-size:12px;margin:0 0 8px">Chụp rõ từng trang của đề. Thầy cô sẽ điền đáp án và công bố; bạn chưa làm được đề này trước khi thầy cô công bố.</p>
+    <label class="lbp-l">Tên đề<input id="ph-t" maxlength="120" placeholder="Ví dụ: Đề kiểm tra giữa kì 1 - Toán 9" autocomplete="off"></label>
+    <div class="lbp-l">Ảnh đề (theo thứ tự trang)</div><div id="ph-ed"></div>
+    <details class="lbp-opt"><summary>Tùy chọn: số câu từng phần (mặc định 12 / 4 / 6 / 0)</summary>
+      <div class="lbp-nums">${[['mcq', 'Phần I · Trắc nghiệm'], ['tf', 'Phần II · Đúng/sai'], ['short', 'Phần III · Trả lời ngắn'], ['essay', 'Phần IV · Tự luận']].map(([k, l]) => `<label>${l}<input type="number" min="0" max="${k === 'tf' ? 40 : 120}" data-n="${k}" value="${L[k]}" inputmode="numeric"></label>`).join('')}</div></details>
+    <label class="lbp-l">Ghi chú cho thầy cô (không bắt buộc)<textarea id="ph-note" maxlength="500" rows="2"></textarea></label>
+    <div class="lb-row" style="margin-top:10px"><button class="btn btn-blue" id="ph-go" type="button">Gửi cho thầy cô</button></div>`, true);
+  const ed = LBPhoto.editor($('#ph-ed', m.b), {pages, onChange: p => { pages = p; }});
+  $('#ph-go', m.b).onclick = async e => {
+    const title = $('#ph-t', m.b).value.trim(), lay = {};
+    pages = ed.pages;
+    $$('[data-n]', m.b).forEach(i => { lay[i.dataset.n] = Math.max(0, Math.floor(+i.value || 0)); });
+    if (!title) return toast('Hãy nhập tên đề');
+    if (!pages.length) return toast('Hãy thêm ít nhất một ảnh');
+    if (lay.mcq + lay.tf + lay.short + lay.essay < 1) return toast('Đề cần có ít nhất một câu');
+    e.target.disabled = true;
+    try { await api.post('/api/photo-exams', {title, pages, layout: lay, note: $('#ph-note', m.b).value.trim()}); m.close(); toast('Đã gửi đề cho thầy cô'); drawLibrary(); }
+    catch (err) { toast(err.message); e.target.disabled = false; }
+  };
+}
+async function drawPhotoMine() {
+  const box = $('#ph-mine'); if (!box) return;
+  let r;
+  try { r = await api.get('/api/photo-exams/mine'); } catch (e) { box.innerHTML = ''; return; }   // máy chủ chưa hỗ trợ: ẩn mục này
+  const it = r.items || []; if (!it.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<h3 class="lib-group">Đề bạn đã gửi</h3><div class="lib-card">${it.map(x => `<div class="lib-row ph-row"><div class="lib-name">${esc(x.title)}</div><div class="lib-meta"><span class="lib-info">${+x.n_pages || 0} trang · ${+x.n_questions || 0} câu · ${esc(fmtLibTime(x.created_at))}</span>
+    ${x.status === 'published' ? '<span class="lib-pill open">Đã công bố — xem trong Kho đề / Bài được giao</span>' : '<span class="lib-pill soon">Chờ thầy cô điền đáp án</span>'}
+    ${x.status === 'submitted' ? `<button type="button" class="btn btn-outline sm" data-pdel="${+x.id}">Xóa</button>` : ''}</div></div>`).join('')}</div>`;
+  $$('[data-pdel]', box).forEach(b => b.onclick = async () => {
+    if (!confirm('Xóa đề đã gửi này?')) return;
+    try { await api.del('/api/photo-exams/' + b.dataset.pdel); toast('Đã xóa'); drawPhotoMine(); } catch (e) { toast(e.message); }
+  });
 }
 async function startLib(x) {
   if (!x) return;
@@ -281,13 +325,13 @@ async function libBoard(lid) {
 async function libPeer(lid, key) {
   try {
     const r = await api.get(`/api/library/${lid}/leaderboard/${encodeURIComponent(key)}`);
-    modal(`<h2>Bài làm của ${esc(r.name)} · ${fmtScore(r.score10)}/10 · ${mmss(r.spent_sec || 0)}</h2><p class="muted" style="font-size:12px;margin:0 0 8px">${esc(r.class_name)} · đúng ${fmtScore(r.score)}/${r.max} câu</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, 'Bạn ấy chọn')}</div>`, true);
+    modal(`<h2>Bài làm của ${esc(r.name)} · ${fmtScore(r.score10)}/10 · ${mmss(r.spent_sec || 0)}</h2><p class="muted" style="font-size:12px;margin:0 0 8px">${esc(r.class_name)} · đúng ${fmtScore(r.score)}/${r.max} câu</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, 'Bạn ấy chọn', undefined, undefined, phPg(r))}</div>`, true);
   } catch (e) { toast(e.message); }
 }
 async function reviewLib(pid) {
   try {
     const r = await api.get('/api/practice/' + pid), rep = await reportMap('practice', pid);
-    const m = modal(`<h2>${esc(r.title)}</h2><p style="font-size:13px">Điểm: <b>${fmtScore(r.score10)}</b>/10 · đúng ${fmtScore(r.score)}/${r.max} câu · thời gian ${mmss(r.spent_sec || 0)}${r.duration_min ? ` / ${r.duration_min} phút` : ''}</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, undefined, rep)}</div>`, true);
+    const m = modal(`<h2>${esc(r.title)}</h2><p style="font-size:13px">Điểm: <b>${fmtScore(r.score10)}</b>/10 · đúng ${fmtScore(r.score)}/${r.max} câu · thời gian ${mmss(r.spent_sec || 0)}${r.duration_min ? ` / ${r.duration_min} phút` : ''}</p><div style="max-height:60vh;overflow:auto">${LBX.reviewHTML(r.questions, r.details, undefined, rep, undefined, phPg(r))}</div>`, true);
     attachReports(m.b, {source: 'practice', source_id: pid, questions: r.questions, details: r.details, redraw: () => { m.close(); reviewLib(pid); }});
   } catch (e) { toast(e.message); }
 }
@@ -506,17 +550,18 @@ async function loadHelp() {
 
 $$('#stabs button').forEach(b => b.onclick = () => {
   $$('#stabs button').forEach(x => x.classList.toggle('on', x === b)); b.scrollIntoView({block: 'nearest', inline: 'nearest'});   // điện thoại: hàng tab vuốt ngang
-  $('#v-assigned').hidden = b.dataset.t !== 'assigned'; $('#v-practice').hidden = b.dataset.t !== 'practice'; $('#v-library').hidden = b.dataset.t !== 'library'; $('#v-history').hidden = b.dataset.t !== 'history'; $('#v-points').hidden = b.dataset.t !== 'points'; $('#v-help').hidden = b.dataset.t !== 'help';
+  $('#v-assigned').hidden = b.dataset.t !== 'assigned'; $('#v-practice').hidden = b.dataset.t !== 'practice'; $('#v-library').hidden = b.dataset.t !== 'library'; $('#v-history').hidden = b.dataset.t !== 'history'; $('#v-points').hidden = b.dataset.t !== 'points'; $('#v-help').hidden = b.dataset.t !== 'help'; $('#v-refs').hidden = b.dataset.t !== 'refs';
   if (b.dataset.t === 'practice') drawPractice();
   if (b.dataset.t === 'library') drawLibrary();
   if (b.dataset.t === 'history') drawHistory();
   if (b.dataset.t === 'points') drawPoints();
   if (b.dataset.t === 'help') drawHelp();
+  if (b.dataset.t === 'refs') LBRefs.draw($('#v-refs'), {role: 'student'});
 });
 
 draw();
 api.get('/api/help').then(r => { const tb = $('#stabs [data-t="help"]'); if (tb && r.unseen) tb.textContent = `🙋 Hỏi bài (${r.unseen} trả lời mới)`; }).catch(() => {});
-const hashTab = () => { const t = location.hash.slice(1); if (t === 'practice' || t === 'library' || t === 'history' || t === 'points' || t === 'help') { const b = $('#stabs [data-t="' + t + '"]'); if (b) b.click(); } };
+const hashTab = () => { const t = location.hash.slice(1); if (t === 'practice' || t === 'library' || t === 'history' || t === 'points' || t === 'help' || t === 'refs') { const b = $('#stabs [data-t="' + t + '"]'); if (b) b.click(); } };
 hashTab();
 window.addEventListener('hashchange', hashTab);
 })();

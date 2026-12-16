@@ -143,5 +143,5 @@ def hide_details(details: list, manual: dict | None = None) -> list:
 
 def sanitize_question(q: dict) -> dict:
     """Bản câu hỏi gửi cho học sinh: bỏ đáp án và lời giải."""
-    keep = ("t", "lv", "q", "opts", "sts", "img")
+    keep = ("t", "lv", "q", "opts", "sts", "img", "photo")
     return {k: q[k] for k in keep if k in q}

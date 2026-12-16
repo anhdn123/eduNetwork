@@ -2506,6 +2506,12 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(binh.get(f"/api/library/{lid}/results")[0], 404)
         self.assertEqual(s1.get("/api/library")[0], 403)
         self.assertEqual(lan.get("/api/library/my")[0], 403)
+        # --- giáo viên xem nội dung đề (mọi mã đề, có đáp án); giáo viên khác 404, học sinh 403 ---
+        st, r = lan.get(f"/api/library/{lid}")
+        self.assertEqual(st, 200, r)
+        self.assertEqual((r["item"]["title"], len(r["exam"]["variations"]), r["exam"]["variations"][0]["questions"][0]["ans"]), (body["title"], 1, qs[0]["ans"]))
+        self.assertEqual(binh.get(f"/api/library/{lid}")[0], 404)
+        self.assertEqual(s1.get(f"/api/library/{lid}")[0], 403)
         # --- học sinh thấy / không thấy ---
         st, my = s1.get("/api/library/my")
         self.assertEqual(st, 200, my)
@@ -2885,6 +2891,246 @@ class ApiTest(unittest.TestCase):
         self.assertIn("no_bonus", [x[1] for x in con.execute("PRAGMA table_info(practice)").fetchall()])
         self.assertIsNotNone(con.execute("SELECT name FROM sqlite_master WHERE name='mistake_marks'").fetchone())
         con.close()
+
+    def test_zz_photo_exam(self):
+        """Đề từ ảnh: giáo viên / học sinh chụp đề, phiếu trả lời theo số câu; điền đáp án sau vẫn chấm lại mọi bài đã nộp."""
+        png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        lan, binh = self.C(), self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        binh.post("/api/login", {"username": "binh", "password": type(self).binh_pw})
+        c1 = lan.post("/api/classes", {"name": "PH1", "grade": "9"})[1]["id"]
+        acc = lan.post("/api/students/bulk", {"class_id": c1, "rows": ["Ph Mot", "Ph Hai", "Ph Ba"]})[1]["accounts"]
+        s1, s2, s3 = self.C(), self.C(), self.C()
+        s1.post("/api/login", {"username": acc[0]["username"], "password": acc[0]["password"]})
+        s2.post("/api/login", {"username": acc[1]["username"], "password": acc[1]["password"]})
+        s3.post("/api/login", {"username": acc[2]["username"], "password": acc[2]["password"]})
+        # --- tải ảnh ---
+        self.assertEqual(lan.post("/api/photo-exams/img", {"data": "data:image/gif;base64,AAAA"})[0], 400)
+        self.assertEqual(self.C().post("/api/photo-exams/img", {"data": png})[0], 401)
+        st, r = lan.post("/api/photo-exams/img", {"data": png})
+        self.assertEqual(st, 200, r)
+        img = r["id"]
+        self.assertEqual(lan.get(f"/api/img/{img}")[0], 200)
+        # --- tạo đề ---
+        body = {"title": "Đề ảnh thử", "subject": "Toán", "grade": "9", "pages": [img], "layout": {"mcq": 2, "tf": 1, "short": 1, "essay": 0}}
+        self.assertEqual(lan.post("/api/photo-exams", {**body, "pages": []})[0], 400)
+        self.assertEqual(lan.post("/api/photo-exams", {**body, "pages": ["0" * 24]})[0], 400)          # ảnh không tồn tại
+        self.assertEqual(lan.post("/api/photo-exams", {**body, "layout": {"mcq": 0, "tf": 0, "short": 0, "essay": 0}})[0], 400)
+        self.assertEqual(lan.post("/api/photo-exams", {**body, "layout": {"mcq": 121}})[0], 400)
+        self.assertEqual(lan.post("/api/photo-exams", {**body, "layout": {"tf": 41}})[0], 400)
+        self.assertEqual(binh.post("/api/photo-exams", body)[0], 400)                                    # ảnh của giáo viên khác
+        st, r = lan.post("/api/photo-exams", body)
+        self.assertEqual(st, 200, r)
+        pid = r["id"]
+        st, d = lan.get(f"/api/photo-exams/{pid}")
+        self.assertEqual(st, 200, d)
+        self.assertEqual((d["status"], d["n_pages"], d["n_questions"], d["n_keyed"], d["from_student"], d["pages"]), ("draft", 1, 4, 0, None, [img]))
+        self.assertEqual([q["id"] for q in d["variation"]["questions"]], [f"ph{pid}_{k}" for k in (1, 2, 3, 4)])
+        self.assertTrue(all("ans" not in q and q["photo"] == 1 for q in d["variation"]["questions"]))
+        self.assertEqual(d["variation"]["pages"], [img])
+        # --- phân quyền ---
+        self.assertEqual(s1.get(f"/api/photo-exams/{pid}")[0], 403)
+        self.assertEqual(s1.get("/api/photo-exams")[0], 403)
+        self.assertEqual(binh.get(f"/api/photo-exams/{pid}")[0], 404)
+        self.assertEqual(binh.patch(f"/api/photo-exams/{pid}", {"title": "x"})[0], 404)
+        self.assertEqual(binh.delete(f"/api/photo-exams/{pid}")[0], 404)
+        self.assertEqual(binh.post(f"/api/photo-exams/{pid}/exam")[0], 404)
+        self.assertEqual(binh.get("/api/photo-exams")[1]["items"], [])
+        self.assertEqual(lan.get("/api/photo-exams/mine")[0], 403)
+        # --- công bố khi chưa có đáp án, đưa vào kho ---
+        st, r = lan.post(f"/api/photo-exams/{pid}/exam")
+        self.assertEqual(st, 200, r)
+        eid = r["exam_id"]
+        self.assertEqual(r["variations"][0]["pages"], [img])
+        self.assertEqual(lan.post(f"/api/photo-exams/{pid}/exam")[1]["exam_id"], eid)                   # gọi lại: cập nhật, không tạo thêm
+        st, r = lan.post("/api/library", {"title": "Kho ảnh", "grade": "9", "class_ids": [c1], "exam_id": eid})
+        self.assertEqual(st, 200, r)
+        lid = r["id"]
+        st, st1 = s1.post(f"/api/library/{lid}/start")
+        self.assertEqual(st, 200, st1)
+        self.assertEqual(st1["pages"], [img])
+        self.assertEqual(len(st1["questions"]), 4)
+        self.assertTrue(all("ans" not in q and q["photo"] == 1 for q in st1["questions"]))
+        # nộp khi chưa có đáp án: không chấm, không lỗi, không tính vào điểm tối đa
+        ans = [1, 2, [0, 1, 0, 1], "12"]
+        st, sub = s1.post(f"/api/practice/{st1['id']}/submit", {"answers": ans})
+        self.assertEqual((st, sub["score"], sub["max"]), (200, 0, 0), sub)
+        self.assertEqual(sub["pages"], [img])
+        # giao bài (bản sao đề riêng) và học sinh 2 nộp
+        st, r = lan.post("/api/assignments", {"class_id": c1, "title": "Giao đề ảnh", "exam": {"variations": lan.post(f"/api/photo-exams/{pid}/exam")[1]["variations"]}})
+        self.assertEqual(st, 200, r)
+        aid = r["id"]
+        st, a = s2.post(f"/api/assignments/{aid}/start", {})
+        self.assertEqual(st, 200, a)
+        self.assertEqual(a["pages"], [img])
+        self.assertTrue(all("ans" not in q for q in a["questions"]))
+        st, r = s2.post(f"/api/assignments/{aid}/submit", {"answers": ans})
+        self.assertEqual((st, r["score"], r["max"]), (200, 0, 0), r)
+        # --- giáo viên điền đáp án: mọi bài được chấm lại ---
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"keys": {"mcq": [1]}})[0], 400)          # sai kích thước
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"keys": {"mcq": [1, 4]}})[0], 400)
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"keys": {"tf": [[0, 1, 0, 2]]}})[0], 400)
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"keys": {"short": ["x" * 41]}})[0], 400)
+        keys = {"mcq": [1, 2], "tf": [[0, 1, 0, 1]], "short": ["12"], "sol": {f"ph{pid}_1": "vì b đúng"}}
+        st, r = lan.patch(f"/api/photo-exams/{pid}", {"keys": keys})
+        self.assertEqual(st, 200, r)
+        self.assertEqual((r["regraded"]["submissions"], r["regraded"]["practice"], r["regraded"]["changed"]), (1, 1, 2), r)
+        st, d = lan.get(f"/api/photo-exams/{pid}")
+        self.assertEqual((d["n_keyed"], d["used"], d["library_ids"]), (4, {"submissions": 1, "attempts": 1}, [lid]))
+        self.assertEqual(d["variation"]["questions"][0]["sol"], "vì b đúng")
+        p = s1.get(f"/api/practice/{st1['id']}")[1]
+        self.assertEqual((p["score"], p["max"]), (4, 4))
+        mine = s2.get(f"/api/assignments/{aid}/my")[1]["submissions"][0]
+        self.assertEqual((mine["score"], mine["max"]), (4, 4))
+        # bản sao trong kho cũng có đáp án mới (học sinh làm lượt mới được chấm đúng ngay)
+        st, st2 = s1.post(f"/api/library/{lid}/start")
+        sub2 = s1.post(f"/api/practice/{st2['id']}/submit", {"answers": [0, 2, [0, 1, 0, 1], "12"]})[1]
+        self.assertEqual((sub2["score"], sub2["max"]), (3, 4))
+        # gỡ một đáp án → câu đó không còn tính; chấm lại
+        st, r = lan.patch(f"/api/photo-exams/{pid}", {"keys": {"short": [None]}})
+        self.assertEqual(st, 200, r)
+        mine = s2.get(f"/api/assignments/{aid}/my")[1]["submissions"][0]
+        self.assertEqual((mine["score"], mine["max"]), (3, 3))
+        # --- đổi cấu trúc khi đã có bài nộp: 409; đáp án vẫn sửa được ---
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"layout": {"mcq": 3}})[0], 409)
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"pages": [img, img]})[0], 200)           # trùng ảnh bị gộp → không đổi → không 409
+        st, img2 = lan.post("/api/photo-exams/img", {"data": png})
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"pages": [img, img2["id"]]})[0], 409)
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"title": "Đề ảnh đổi tên", "layout": {"mcq": 2}})[0], 200)   # layout không đổi
+        # --- học sinh gửi đề ---
+        st, simg = s1.post("/api/photo-exams/img", {"data": png})
+        self.assertEqual(st, 200, simg)
+        sbody = {"title": "Đề em chụp", "pages": [simg["id"]], "note": "Thầy xem giúp em"}
+        self.assertEqual(s1.post("/api/photo-exams", {**sbody, "pages": [img]})[0], 400)                # ảnh của giáo viên
+        st, r = s1.post("/api/photo-exams", sbody)
+        self.assertEqual(st, 200, r)
+        sid = r["id"]
+        st, r = s1.get("/api/photo-exams/mine")
+        self.assertEqual([(x["id"], x["status"], x["n_pages"], x["n_questions"]) for x in r["items"]], [(sid, "submitted", 1, 22)])
+        self.assertNotIn("keys", json.dumps(r))
+        self.assertNotIn("ans", json.dumps(r))
+        self.assertEqual(s2.get("/api/photo-exams/mine")[1]["items"], [])
+        it = {x["id"]: x for x in lan.get("/api/photo-exams")[1]["items"]}
+        self.assertEqual((it[sid]["from_student"], it[sid]["status"], it[sid]["note"]), ({"name": "Ph Mot", "class_name": "PH1"}, "submitted", "Thầy xem giúp em"))
+        self.assertIsNone(it[pid]["from_student"])
+        self.assertEqual(list(it)[0], sid)                                                              # mới nhất trước
+        self.assertEqual(binh.get(f"/api/photo-exams/{sid}")[0], 404)
+        self.assertEqual(s2.delete(f"/api/photo-exams/{sid}")[0], 404)                                  # đề của bạn khác
+        self.assertEqual(s1.get(f"/api/photo-exams/{sid}")[0], 403)
+        self.assertEqual(s1.patch(f"/api/photo-exams/{sid}", {"title": "x"})[0], 403)
+        self.assertEqual(s1.post(f"/api/photo-exams/{sid}/exam")[0], 403)
+        # giáo viên điền đáp án + công bố → đề thuộc giáo viên
+        self.assertEqual(lan.patch(f"/api/photo-exams/{sid}", {"keys": {"mcq": [0] * 12}})[0], 200)
+        self.assertEqual(lan.post(f"/api/photo-exams/{sid}/exam")[0], 200)
+        self.assertEqual(s1.get("/api/photo-exams/mine")[1]["items"][0]["status"], "published")
+        self.assertEqual(s1.delete(f"/api/photo-exams/{sid}")[0], 403)                                  # đã công bố, học sinh không xóa được
+        # học sinh xóa đề đang chờ; giới hạn 10 đề chờ
+        sids = [s1.post("/api/photo-exams", sbody)[1]["id"] for _ in range(10)]
+        self.assertEqual(s1.post("/api/photo-exams", sbody)[0], 400)
+        self.assertEqual(s1.delete(f"/api/photo-exams/{sids[0]}")[0], 200)
+        self.assertEqual(s1.post("/api/photo-exams", sbody)[0], 200)
+        self.assertEqual(db.connect().execute("SELECT COUNT(*) n FROM photo_exams WHERE id=?", (sids[0],)).fetchone()["n"], 0)
+        # học sinh chưa thuộc lớp nào không gửi được đề
+        s3img = s3.post("/api/photo-exams/img", {"data": png})[1]["id"]
+        con = db.connect()
+        con.execute("UPDATE users SET class_id=NULL WHERE username=?", (acc[2]["username"],))
+        con.commit()
+        con.close()
+        st, r = s3.post("/api/photo-exams", {"title": "Không lớp", "pages": [s3img]})
+        self.assertEqual((st, r["error"]), (400, "Bạn chưa thuộc lớp nào"))
+        # giáo viên xóa đề: bản đã giao / kho vẫn giữ nguyên
+        self.assertEqual(lan.delete(f"/api/photo-exams/{pid}")[0], 200)
+        self.assertEqual(lan.get(f"/api/photo-exams/{pid}")[0], 404)
+        self.assertEqual(s1.post(f"/api/library/{lid}/start")[0], 200)
+        self.assertEqual(lan.get(f"/api/img/{img}")[0], 200)
+        # nâng cấp CSDL chạy lại an toàn
+        db.init()
+        con = db.connect()
+        self.assertIn("pages", [x[1] for x in con.execute("PRAGMA table_info(practice)").fetchall()])
+        con.close()
+
+
+    def test_zz_refs(self):
+        """Tài liệu tham khảo: kho link (giáo viên ghim, học sinh đề xuất, giáo viên duyệt), phân quyền theo lớp, trùng link, giới hạn đề xuất.
+        Máy chủ chỉ lưu link, không tải link và không gọi ra ngoài."""
+        lan, binh, anon = self.C(), self.C(), self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        binh.post("/api/login", {"username": "binh", "password": self.binh_pw})
+        ca = lan.post("/api/classes", {"name": "REFA", "grade": "9"})[1]["id"]
+        cb = binh.post("/api/classes", {"name": "REFB", "grade": "9"})[1]["id"]
+        a1 = lan.post("/api/students/bulk", {"class_id": ca, "rows": ["Ref Một", "Ref Hai"]})[1]["accounts"]
+        b1 = binh.post("/api/students/bulk", {"class_id": cb, "rows": ["Ref Ba"]})[1]["accounts"]
+        s1, s1b, s2 = self.C(), self.C(), self.C()
+        s1.post("/api/login", {"username": a1[0]["username"], "password": a1[0]["password"]})
+        s1b.post("/api/login", {"username": a1[1]["username"], "password": a1[1]["password"]})
+        s2.post("/api/login", {"username": b1[0]["username"], "password": b1[0]["password"]})
+        self.assertEqual(anon.get("/api/refs/links")[0], 401)
+        for gone in ("/api/refs/status", "/api/refs/search", "/api/refs/thumb?u=x"):   # đã bỏ phần tìm kiếm
+            self.assertEqual(lan.get(gone)[0], 404, gone)
+
+        yt = "https://www.youtube.com/watch?v=vidBBBBBBB2"
+        st, r = lan.post("/api/refs/links", {"url": yt + "&utm_source=zalo", "title": "Giải nhanh Casio", "subject": "Toán", "grade": 9, "topic": "Casio", "note": "hay"})
+        self.assertEqual((st, r["status"], r["platform"]), (200, "pinned", "youtube"), r)
+        pin_id = r["id"]
+        self.assertEqual(lan.post("/api/refs/links", {"url": yt})[0], 409)                           # trùng sau chuẩn hóa
+        bpin = binh.post("/api/refs/links", {"url": yt})                                             # giáo viên khác thì được
+        self.assertEqual(bpin[0], 200)
+        for bad in ("http://www.youtube.com/watch?v=x", "https://localhost/x", "https://127.0.0.1/x", "https://10.0.0.5/a", "https://169.254.169.254/",
+                    "https://[::1]/", "https://intranet/x", "https://nas.local/x", "javascript:alert(1)", "", "https://u:p@youtube.com/x", "https://youtube.com:8443/x"):
+            self.assertEqual(lan.post("/api/refs/links", {"url": bad})[0], 400, bad)
+        self.assertEqual(lan.post("/api/refs/links", {"url": "https://youtu.be/zzzzzzzzzzz", "title": "t" * 301})[0], 400)
+        self.assertEqual(lan.post("/api/refs/links", {"url": "https://youtu.be/zzzzzzzzzzz", "grade": "20"})[0], 400)
+        self.assertEqual(lan.post("/api/refs/links", {"url": "https://example.com/bai-giang?utm_medium=x#top", "title": "Bài web"})[1]["platform"], "web")   # giáo viên: host công cộng bất kỳ
+        st, r = lan.get("/api/refs/links?subject=To%C3%A1n&grade=9")
+        self.assertEqual([(x["id"], x["status"], x["topic"], x["yt_id"]) for x in r["items"]], [(pin_id, "pinned", "Casio", "vidBBBBBBB2")])
+        self.assertEqual(r["topics"], ["Casio"])
+        allv = lan.get("/api/refs/links")[1]
+        web = [x for x in allv["items"] if x["platform"] == "web"][0]
+        self.assertEqual((web["url"], "yt_id" in web, "mine" in web), ("https://example.com/bai-giang", False, False))
+        self.assertEqual(lan.get("/api/refs/links?topic=Khac")[1]["items"], [])
+        self.assertEqual({x["id"] for x in s1.get("/api/refs/links")[1]["items"]}, {pin_id, web["id"]})   # học sinh đúng lớp thấy link đã ghim
+        self.assertNotIn(pin_id, [x["id"] for x in s2.get("/api/refs/links")[1]["items"]])               # lớp khác không thấy
+        self.assertNotIn(pin_id, [x["id"] for x in binh.get("/api/refs/links")[1]["items"]])
+
+        # học sinh đề xuất
+        self.assertEqual(s1.post("/api/refs/links", {"url": "https://example.com/bai-giang2"})[0], 400)  # ngoài danh sách cho phép
+        self.assertEqual(s1.post("/api/refs/links", {"url": "https://www.youtube.com/watch?v=vidBBBBBBB2&fbclid=a"})[0], 409)   # đã có trong kho
+        st, r = s1.post("/api/refs/links", {"url": "https://www.tiktok.com/@thay.an/video/111?utm_source=a", "title": "Mẹo Casio", "subject": "Toán", "grade": "9"})
+        self.assertEqual((st, r["status"]), (200, "suggested"), r)
+        sug = r["id"]
+        mine = [x for x in s1.get("/api/refs/links")[1]["items"] if x["id"] == sug][0]
+        self.assertEqual((mine["status"], mine["mine"], mine["url"]), ("suggested", True, "https://www.tiktok.com/@thay.an/video/111"))
+        self.assertNotIn(sug, [x["id"] for x in s1b.get("/api/refs/links")[1]["items"]])                 # bạn cùng lớp không thấy đề xuất đang chờ
+        t = lan.get("/api/refs/links?status=suggested")[1]["items"]
+        self.assertEqual([(x["id"], x["suggested_by_name"], x["suggested_by_class"]) for x in t], [(sug, "Ref Một", "REFA")])
+        self.assertEqual(s2.patch(f"/api/refs/links/{sug}", {"status": "pinned"})[0], 403)               # học sinh không duyệt
+        self.assertEqual(binh.patch(f"/api/refs/links/{sug}", {"status": "pinned"})[0], 404)             # giáo viên khác không duyệt
+        self.assertEqual(lan.patch(f"/api/refs/links/{sug}", {"status": "bogus"})[0], 400)
+        self.assertEqual(lan.patch(f"/api/refs/links/{sug}", {"status": "pinned", "topic": "Mẹo", "note": "ok"})[0], 200)
+        seen = [x for x in s1b.get("/api/refs/links")[1]["items"] if x["id"] == sug][0]                  # duyệt xong: cả lớp thấy
+        self.assertEqual((seen["status"], seen["topic"], seen["note"]), ("pinned", "Mẹo", "ok"))
+        self.assertEqual(s1.delete(f"/api/refs/links/{sug}")[0], 404)                                    # đã duyệt: học sinh không xóa được
+        self.assertEqual(s1b.delete(f"/api/refs/links/{pin_id}")[0], 404)
+        st, r = s1.post("/api/refs/links", {"url": "https://www.facebook.com/thayan/videos/555"})
+        self.assertEqual(st, 200)
+        self.assertEqual(lan.patch(f"/api/refs/links/{r['id']}", {"status": "rejected"})[0], 200)
+        self.assertEqual([x["status"] for x in s1.get("/api/refs/links")[1]["items"] if x["id"] == r["id"]], ["rejected"])
+        self.assertEqual([x["id"] for x in s1b.get("/api/refs/links")[1]["items"] if x["id"] == r["id"]], [])
+        # tối đa 20 đề xuất chờ duyệt
+        for i in range(20):
+            self.assertEqual(s1b.post("/api/refs/links", {"url": f"https://www.facebook.com/page/posts/{1000 + i}"})[0], 200)
+        self.assertEqual(s1b.post("/api/refs/links", {"url": "https://www.facebook.com/page/posts/9999"})[0], 400)
+        mine_id = s1b.get("/api/refs/links")[1]["items"][0]["id"]
+        self.assertEqual(s1b.delete(f"/api/refs/links/{mine_id}")[0], 200)                               # xóa đề xuất của mình đang chờ
+        self.assertEqual(s1b.post("/api/refs/links", {"url": "https://www.facebook.com/page/posts/9999"})[0], 200)
+        # xóa của giáo viên
+        self.assertEqual(binh.delete(f"/api/refs/links/{pin_id}")[0], 404)
+        self.assertEqual(lan.delete(f"/api/refs/links/{pin_id}")[0], 200)
+        self.assertEqual(lan.delete(f"/api/refs/links/{pin_id}")[0], 404)
+        con = db.connect()
+        acts = {r[0] for r in con.execute("SELECT action FROM audit").fetchall()}
+        con.close()
+        self.assertTrue({"ref_pin", "ref_suggest", "ref_review", "ref_delete"} <= acts)
 
 
 if __name__ == "__main__":

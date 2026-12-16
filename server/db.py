@@ -206,6 +206,23 @@ CREATE TABLE IF NOT EXISTS library(            -- kho đề: đề cố định 
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS library_classes(lib_id INTEGER NOT NULL, class_id INTEGER NOT NULL, PRIMARY KEY(lib_id, class_id));
+CREATE TABLE IF NOT EXISTS photo_exams(          -- đề chụp ảnh: trang ảnh + phiếu trả lời; giáo viên điền đáp án rồi công bố
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL,                     -- giáo viên chủ đề (đề học sinh gửi: giáo viên chủ lớp của học sinh)
+  created_by INTEGER NOT NULL,                   -- người chụp (giáo viên hoặc học sinh)
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  grade TEXT NOT NULL DEFAULT '',
+  pages TEXT NOT NULL DEFAULT '[]',              -- JSON: mã ảnh (bảng images) theo thứ tự trang
+  layout TEXT NOT NULL,                          -- JSON {"mcq":12,"tf":4,"short":6,"essay":0}
+  keys TEXT NOT NULL DEFAULT '{}',               -- JSON {"mcq":[0..3|null], "tf":[[0|1|null x4]], "short":["..."|null], "sol":{"<qid>":"lời giải"}}
+  note TEXT NOT NULL DEFAULT '',
+  exam_id INTEGER,                               -- dòng exams đã dựng (khi công bố / đưa vào kho)
+  status TEXT NOT NULL DEFAULT 'draft',          -- draft | submitted (học sinh gửi, chờ giáo viên) | published
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_photo_owner ON photo_exams(owner_id, id);
 CREATE TABLE IF NOT EXISTS mistake_marks(      -- học sinh đánh dấu "đã hiểu" một câu trong sổ câu sai
   student_id INTEGER NOT NULL,
   qkey TEXT NOT NULL,
@@ -352,6 +369,23 @@ CREATE TABLE IF NOT EXISTS audit(
   detail TEXT,
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ref_links(           -- kho tham khảo: link giáo viên ghim / học sinh đề xuất (chỉ lưu link, máy chủ không tải link)
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL,                    -- giáo viên sở hữu (đề xuất của học sinh: giáo viên chủ lớp)
+  suggested_by INTEGER,                         -- học sinh đề xuất (NULL nếu giáo viên tự ghim)
+  url TEXT NOT NULL,
+  platform TEXT NOT NULL,                       -- youtube | tiktok | facebook | web
+  title TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  grade TEXT NOT NULL DEFAULT '',
+  topic TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pinned',        -- pinned | suggested | rejected
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ref_links_owner ON ref_links(owner_id, status);
 """
 
 
@@ -402,6 +436,9 @@ def init():
     # lượt "làm lại câu sai" không cộng điểm thưởng (no_bonus=1)
     if "no_bonus" not in [r[1] for r in con.execute("PRAGMA table_info(practice)").fetchall()]:
         con.execute("ALTER TABLE practice ADD COLUMN no_bonus INTEGER NOT NULL DEFAULT 0")
+    # lượt làm từ kho đề của đề ảnh: danh sách mã ảnh các trang (JSON) để xem lại bài sau khi nộp
+    if "pages" not in [r[1] for r in con.execute("PRAGMA table_info(practice)").fetchall()]:
+        con.execute("ALTER TABLE practice ADD COLUMN pages TEXT NOT NULL DEFAULT '[]'")
     # sổ câu sai: học sinh đánh dấu "đã hiểu" một câu
     con.execute("CREATE TABLE IF NOT EXISTS mistake_marks(student_id INTEGER NOT NULL, qkey TEXT NOT NULL, resolved_at INTEGER NOT NULL, PRIMARY KEY(student_id, qkey))")
     # ma trận số câu theo dạng × mức độ: mặc định của lớp và riêng từng học sinh (JSON, NULL = chưa đặt)
