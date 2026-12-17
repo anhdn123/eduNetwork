@@ -216,6 +216,8 @@ CREATE TABLE IF NOT EXISTS photo_exams(          -- đề chụp ảnh: trang �
   pages TEXT NOT NULL DEFAULT '[]',              -- JSON: mã ảnh (bảng images) theo thứ tự trang
   layout TEXT NOT NULL,                          -- JSON {"mcq":12,"tf":4,"short":6,"essay":0}
   keys TEXT NOT NULL DEFAULT '{}',               -- JSON {"mcq":[0..3|null], "tf":[[0|1|null x4]], "short":["..."|null], "sol":{"<qid>":"lời giải"}}
+  qimgs TEXT NOT NULL DEFAULT '[]',              -- JSON: mã ảnh cắt riêng từng câu (null = chưa cắt), thứ tự mcq → tf → short → essay
+  cuts TEXT NOT NULL DEFAULT '{}',               -- JSON: các đường cắt để mở lại trình cắt (máy chủ không diễn giải)
   note TEXT NOT NULL DEFAULT '',
   exam_id INTEGER,                               -- dòng exams đã dựng (khi công bố / đưa vào kho)
   status TEXT NOT NULL DEFAULT 'draft',          -- draft | submitted (học sinh gửi, chờ giáo viên) | published
@@ -426,6 +428,11 @@ def init():
             con.execute(f"ALTER TABLE attendance ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
     if "leaderboard" not in [r[1] for r in con.execute("PRAGMA table_info(library)").fetchall()]:
         con.execute("ALTER TABLE library ADD COLUMN leaderboard INTEGER NOT NULL DEFAULT 1")   # bảng xếp hạng của đề trong kho
+    pcols = [r[1] for r in con.execute("PRAGMA table_info(photo_exams)").fetchall()]
+    if "qimgs" not in pcols:
+        con.execute("ALTER TABLE photo_exams ADD COLUMN qimgs TEXT NOT NULL DEFAULT '[]'")   # ảnh cắt riêng từng câu của đề ảnh
+    if "cuts" not in pcols:
+        con.execute("ALTER TABLE photo_exams ADD COLUMN cuts TEXT NOT NULL DEFAULT '{}'")
     if "discipline_fee" not in [r[1] for r in con.execute("PRAGMA table_info(att_rules)").fetchall()]:
         con.execute("ALTER TABLE att_rules ADD COLUMN discipline_fee INTEGER NOT NULL DEFAULT 5000")
     # quy tắc phạt bài được giao quá hạn không làm (mặc định trừ 5.000 điểm mỗi bài)

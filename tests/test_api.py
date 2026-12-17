@@ -3050,6 +3050,101 @@ class ApiTest(unittest.TestCase):
         con.close()
 
 
+    def test_zz_photo_exam_crop(self):
+        """Đề từ ảnh: cắt ảnh từng câu (qimgs/cuts), lan sang mọi bản sao kể cả khi đã có bài nộp."""
+        png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        lan, binh = self.C(), self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        binh.post("/api/login", {"username": "binh", "password": type(self).binh_pw})
+        c1 = lan.post("/api/classes", {"name": "PC1", "grade": "9"})[1]["id"]
+        acc = lan.post("/api/students/bulk", {"class_id": c1, "rows": ["Pc Mot", "Pc Hai"]})[1]["accounts"]
+        s1, s2 = self.C(), self.C()
+        s1.post("/api/login", {"username": acc[0]["username"], "password": acc[0]["password"]})
+        s2.post("/api/login", {"username": acc[1]["username"], "password": acc[1]["password"]})
+        up = lambda cl: cl.post("/api/photo-exams/img", {"data": png})[1]["id"]
+        page, a1, a2, a3, a4, a5 = (up(lan) for _ in range(6))
+        other = up(binh)
+        st, r = lan.post("/api/photo-exams", {"title": "Đề cắt", "grade": "9", "pages": [page], "layout": {"mcq": 2, "tf": 1, "short": 1, "essay": 0}})
+        self.assertEqual(st, 200, r)
+        pid = r["id"]
+        d = lan.get(f"/api/photo-exams/{pid}")[1]
+        self.assertEqual((d["qimgs"], d["cuts"], d["n_cropped"]), ([None] * 4, {}, 0))
+        self.assertEqual(lan.get("/api/photo-exams")[1]["items"][0]["n_cropped"], 0)
+        self.assertNotIn("qimgs", lan.get("/api/photo-exams")[1]["items"][0])
+        # --- kiểm tra đầu vào ---
+        P = lambda body: lan.patch(f"/api/photo-exams/{pid}", body)
+        self.assertEqual(P({"qimgs": [a1, a2, a3]})[0], 400)                    # sai độ dài
+        self.assertEqual(P({"qimgs": "x"})[0], 400)
+        self.assertEqual(P({"qimgs": [a1, a2, a3, "0" * 24]})[0], 400)          # mã ảnh không tồn tại
+        self.assertEqual(P({"qimgs": [a1, a2, a3, "zz"]})[0], 400)              # mã sai định dạng
+        self.assertEqual(P({"qimgs": [a1, a2, a3, other]})[0], 400)             # ảnh của người khác
+        self.assertEqual(P({"cuts": [1, 2]})[0], 400)
+        self.assertEqual(P({"cuts": {"v": 1, "x": "a" * 62000}})[0], 400)
+        self.assertEqual(lan.get(f"/api/photo-exams/{pid}")[1]["n_cropped"], 0)
+        # --- đặt ảnh câu: variation có img, học sinh nhận img ---
+        cuts = {"v": 1, "pages": [{"lines": [0.1, 0.4, 0.7], "skip": [0], "cont": []}]}
+        st, r = P({"qimgs": [a1, a2, a3, None], "cuts": cuts})
+        self.assertEqual(st, 200, r)
+        d = lan.get(f"/api/photo-exams/{pid}")[1]
+        self.assertEqual((d["qimgs"], d["cuts"], d["n_cropped"]), ([a1, a2, a3, None], cuts, 3))
+        self.assertEqual([q.get("img") for q in d["variation"]["questions"]], [a1, a2, a3, None])
+        self.assertEqual(d["variation"]["pages"], [page])
+        self.assertEqual(lan.get("/api/photo-exams")[1]["items"][0]["n_cropped"], 3)
+        eid = lan.post(f"/api/photo-exams/{pid}/exam")[1]["exam_id"]
+        lid = lan.post("/api/library", {"title": "Kho cắt", "grade": "9", "class_ids": [c1], "exam_id": eid})[1]["id"]
+        st, st1 = s1.post(f"/api/library/{lid}/start")
+        self.assertEqual(st, 200, st1)
+        self.assertEqual([q.get("img") for q in st1["questions"]], [a1, a2, a3, None])
+        self.assertEqual(s1.get(f"/api/img/{a1}")[0], 200)
+        st, r = lan.post("/api/assignments", {"class_id": c1, "title": "Giao đề cắt", "exam": {"variations": lan.post(f"/api/photo-exams/{pid}/exam")[1]["variations"]}})
+        self.assertEqual(st, 200, r)
+        aid = r["id"]
+        st, a = s2.post(f"/api/assignments/{aid}/start", {})
+        self.assertEqual(st, 200, a)
+        self.assertEqual([q.get("img") for q in a["questions"]], [a1, a2, a3, None])
+        # có bài nộp (bài giao + lượt kho) rồi vẫn đổi được ảnh câu
+        ans = [1, 2, [0, 1, 0, 1], "12"]
+        self.assertEqual(s1.post(f"/api/practice/{st1['id']}/submit", {"answers": ans})[0], 200)
+        self.assertEqual(s2.post(f"/api/assignments/{aid}/submit", {"answers": ans})[0], 200)
+        self.assertEqual(P({"layout": {"mcq": 3}})[0], 409)
+        st, r = P({"qimgs": [a4, a2, a3, a5]})
+        self.assertEqual(st, 200, r)
+        self.assertIn("regraded", r)
+        con = db.connect()
+        imgs = lambda sql, arg: [q.get("img") for q in json.loads(con.execute(sql, (arg,)).fetchone()[0])[0]["questions"]] if "variations" in sql else \
+            [q.get("img") for q in json.loads(con.execute(sql, (arg,)).fetchone()[0])]
+        self.assertEqual(imgs("SELECT variations FROM exams WHERE id=?", eid), [a4, a2, a3, a5])
+        self.assertEqual(imgs("SELECT questions FROM practice WHERE id=?", st1["id"]), [a4, a2, a3, a5])
+        ex2 = con.execute("SELECT e.variations FROM assignments a JOIN exams e ON e.id=a.exam_id WHERE a.id=?", (aid,)).fetchone()[0]
+        self.assertEqual([q.get("img") for q in json.loads(ex2)[0]["questions"]], [a4, a2, a3, a5])
+        con.close()
+        st, st2 = s1.post(f"/api/library/{lid}/start")
+        self.assertEqual([q.get("img") for q in st2["questions"]], [a4, a2, a3, a5])
+        # gỡ ảnh một câu (null) cũng lan sang bản sao
+        self.assertEqual(P({"qimgs": [a4, None, a3, a5]})[0], 200)
+        con = db.connect()
+        self.assertEqual(imgs("SELECT variations FROM exams WHERE id=?", eid), [a4, None, a3, a5])
+        con.close()
+        # --- đổi layout (đề chưa ai làm) thì qimgs được chỉnh độ dài ---
+        st, r = lan.post("/api/photo-exams", {"title": "Đề cắt 2", "pages": [page], "layout": {"mcq": 2, "tf": 0, "short": 0, "essay": 0}})
+        pid2 = r["id"]
+        b1, b2 = up(lan), up(lan)   # a1, a2 đã bị dọn sau khi cắt lại ở trên
+        self.assertEqual(lan.get(f"/api/img/{a1}")[0], 404)
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid2}", {"qimgs": [b1, b2]})[0], 200)
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid2}", {"layout": {"mcq": 3}})[0], 200)
+        self.assertEqual(lan.get(f"/api/photo-exams/{pid2}")[1]["qimgs"], [b1, b2, None])
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid2}", {"layout": {"mcq": 1}})[0], 200)
+        self.assertEqual(lan.get(f"/api/photo-exams/{pid2}")[1]["qimgs"], [b1])
+        self.assertEqual(lan.patch(f"/api/photo-exams/{pid2}", {"layout": {"mcq": 1, "short": 1}, "qimgs": [b1, a5]})[0], 200)
+        self.assertEqual(lan.get(f"/api/photo-exams/{pid2}")[1]["n_cropped"], 2)
+        # giáo viên khác không đặt được ảnh của mình vào đề này, không thấy đề
+        self.assertEqual(binh.patch(f"/api/photo-exams/{pid2}", {"qimgs": [other, None]})[0], 404)
+        # nâng cấp CSDL chạy lại an toàn
+        db.init()
+        con = db.connect()
+        self.assertTrue({"qimgs", "cuts"} <= {x[1] for x in con.execute("PRAGMA table_info(photo_exams)").fetchall()})
+        con.close()
+
     def test_zz_refs(self):
         """Tài liệu tham khảo: kho link (giáo viên ghim, học sinh đề xuất, giáo viên duyệt), phân quyền theo lớp, trùng link, giới hạn đề xuất.
         Máy chủ chỉ lưu link, không tải link và không gọi ra ngoài."""

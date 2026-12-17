@@ -3228,7 +3228,7 @@ function reviewHTML(qs, details, who, rep, tools, pages) {
     }
     const canFix = tools && tools.fix && sc != null && (q.t === 'mcq' || q.t === 'tf' || q.t === 'short');
     const tl = tools ? `<div class="rv-tools">${canFix ? `<button class="btn btn-outline sm" data-fix="${i}" title="Đáp án sai? Sửa luôn tại đây — hệ thống chấm lại các bài đã nộp">✎ Sửa đáp án</button>` : ''}${tools.src ? srcLink(q) : ''}</div>${canFix ? `<div data-fixbox="${i}" hidden></div>` : ''}` : '';
-    return `<div class="q-item rv-item ${sc == null ? '' : sc === 1 ? 'is-ok' : 'is-bad'}"><div class="qn">Câu ${i + 1}. ${pill}${q.photo ? '' : `<div style="margin-top:4px">${qBody(q)}</div>`}</div>${body}${sol}${rp}${tl}</div>`;
+    return `<div class="q-item rv-item ${sc == null ? '' : sc === 1 ? 'is-ok' : 'is-bad'}"><div class="qn">Câu ${i + 1}. ${pill}${q.photo ? (q.img ? `<div style="margin-top:4px"><img class="q-img xm-qimg lbp-zoomable" data-zoom="1" loading="lazy" src="${imgSrc(q.img)}" alt="Nội dung câu ${i + 1}"></div>` : '') : `<div style="margin-top:4px">${qBody(q)}</div>`}</div>${body}${sol}${rp}${tl}</div>`;
   }).join('');
 }
 
@@ -3261,16 +3261,18 @@ function runExam(data, o) {
   const PARTS = [['mcq', 'Phần I', 'Trắc nghiệm nhiều phương án lựa chọn', 'Mỗi câu chọn một phương án.'], ['tf', 'Phần II', 'Trắc nghiệm đúng sai', 'Mỗi ý a), b), c), d) chọn Đúng hoặc Sai.'],
     ['short', 'Phần III', 'Trắc nghiệm trả lời ngắn', 'Ghi đáp án là một số (dùng dấu phẩy cho số thập phân).'], ['essay', 'Phần IV', 'Tự luận', 'Trình bày bài làm; giáo viên chấm.']];
   const phPages = (Array.isArray(data.pages) && data.pages.length ? data.pages : data.variation && Array.isArray(data.variation.pages) ? data.variation.pages : []).map(String);
-  const PH = phPages.length > 0 || (qs.length > 0 && qs.every(q => q.photo));   // chế độ đề ảnh: trang ảnh ở giữa, trả lời hoàn toàn trên phiếu
+  // chế độ đề ảnh nguyên trang: chỉ khi còn câu ảnh chưa được cắt; mọi câu ảnh đã có ảnh riêng → làm bài như đề thường (thẻ từng câu)
+  const PH = qs.some(q => q.photo && !q.img) && (phPages.length > 0 || qs.every(q => q.photo));
   const idx = {mcq: [], tf: [], short: [], essay: []}, num = [];
   qs.forEach((q, i) => { const k = kindOf(q); idx[k].push(i); num[i] = idx[k].length; });
   const done = i => { const a = ans[i]; return a != null && a !== '' && !(Array.isArray(a) && a.every(x => x == null)); };
   const qHTML = (q, i) => {
     const k = kindOf(q); let ctl;
     if (k === 'tf') ctl = `<div class="xm-tf">${q.sts.map((st, kk) => `<div class="xm-tfrow"><b>${'abcd'[kk]})</b><span>${imgq(q) ? '' : esc(st)}</span><span class="xm-tfbtn">${[0, 1].map(v => `<button type="button" class="${ans[i] && ans[i][kk] === v ? 'sel' : ''}" data-i="${i}" data-k="${kk}" data-v="${v}">${v ? 'Sai' : 'Đúng'}</button>`).join('')}</span></div>`).join('')}</div>`;
-    else if (k === 'mcq') ctl = `<div class="xm-opts">${q.opts.map((t, j) => `<div class="ans-opt xm-opt ${ans[i] === j ? 'sel' : ''}" data-i="${i}" data-v="${j}"><span class="xm-l">${'ABCD'[j]}</span><span class="xm-ot">${optText(q, t) || ''}</span></div>`).join('')}</div>`;
+    else if (k === 'mcq') ctl = `<div class="xm-opts${q.photo && q.img ? ' xm-abcd' : ''}">${q.opts.map((t, j) => `<div class="ans-opt xm-opt ${ans[i] === j ? 'sel' : ''}" data-i="${i}" data-v="${j}"><span class="xm-l">${'ABCD'[j]}</span><span class="xm-ot">${optText(q, t) || ''}</span></div>`).join('')}</div>`;
     else if (k === 'short') ctl = `<input class="xm-short" data-i="${i}" data-txt="1" value="${esc(ans[i] || '')}" placeholder="Nhập đáp án" autocomplete="off">`;
     else ctl = `<textarea class="xm-essay" data-i="${i}" data-txt="1" placeholder="Trình bày bài làm của bạn (giáo viên sẽ chấm)">${esc(ans[i] || '')}</textarea>`;
+    if (q.photo && q.img) return `<div class="q-item xm-q xm-pq" id="xq${i}"><div class="qn"><b class="xm-num">Câu ${num[i]}.</b></div><img class="q-img xm-qimg lbp-zoomable" data-zoom="1" loading="lazy" src="${imgSrc(q.img)}" alt="Nội dung câu ${num[i]}">${ctl}</div>`;
     return `<div class="q-item xm-q" id="xq${i}"><div class="qn"><b class="xm-num">Câu ${num[i]}.</b> ${qBody(q)}</div>${ctl}</div>`;
   };
   const photoItem = i => {   // phiếu của đề ảnh: Đ/S từng ý, ô nhập ngắn, nút mở ô tự luận
@@ -3294,6 +3296,7 @@ function runExam(data, o) {
       <div class="xm-tr">${P ? '<span class="xm-vio" id="pvio"></span>' : ''}<span class="xm-clock" id="tm"><span id="tl">${left == null ? 'Không giới hạn' : '⏱ ' + fmtT(left)}</span></span></div></div>
     <div class="xm-body">
       <main class="xm-main${P ? ' proc-ql' : ''}${PH ? ' xm-ph' : ''}" id="ql">${P ? `<div class="proc-note" id="pnote">🛡 <b>Bài có giám sát.</b> Hệ thống ghi lại khi bạn rời trang bài làm (chuyển tab, mở ứng dụng khác), chuyển sang cửa sổ khác, bấm phím chụp màn hình, sao chép đề hoặc mở bài ở tab khác. Giáo viên sẽ thấy số lần${P.max ? ` — đủ <b>${P.max} lần</b> bài sẽ <b>tự nộp</b>` : ''}. <span id="pcnt"></span>${document.fullscreenEnabled ? ' <button type="button" class="btn btn-outline sm" id="pfs">⛶ Làm bài toàn màn hình</button>' : ''}</div>` : ''}
+        ${!PH && phPages.length ? '<div class="xm-origbar"><button type="button" class="btn btn-outline sm xm-orig" id="xm-orig">📄 Xem đề gốc</button></div>' : ''}
         ${PH ? `<div class="xm-photo">${phPages.map((id, k) => `<figure class="xm-pg"><figcaption>Trang ${k + 1}/${phPages.length}</figcaption><img class="lbp-zoomable" data-zoom="1" loading="lazy" src="/api/img/${encodeURIComponent(id)}" alt="Trang ${k + 1} của đề"></figure>`).join('')}<p class="xm-phhint">Bấm vào ảnh để phóng to. Trả lời ở <b>Phiếu trả lời</b>.</p></div>`
         : PARTS.filter(([k]) => idx[k].length).map(([k, ph, name, hint]) => `<section class="xm-part"><h3><span>${ph}.</span> ${name}</h3><p>${hint}</p>${idx[k].map(i => qHTML(qs[i], i)).join('')}</section>`).join('')}
         <div class="xm-wm" aria-hidden="true"></div></main>
@@ -3317,6 +3320,16 @@ function runExam(data, o) {
     $$(`.xm-tfbtn button[data-i="${i}"]`, b).forEach(x => x.classList.toggle('sel', !!ans[i] && ans[i][+x.dataset.k] === +x.dataset.v));
     const it = $(`.xs-it[data-go="${i}"]`, b); if (it) it.outerHTML = sheetItem(i);
     progress();
+  };
+  const origBtn = $('#xm-orig', b);
+  if (origBtn) origBtn.onclick = () => {   // lớp phủ cuộn dọc các trang đề gốc
+    const ov = document.createElement('div'); ov.className = 'lbp-zoom xm-origov';
+    ov.innerHTML = `<div class="lbp-zbar"><span>Đề gốc · ${phPages.length} trang</span><button type="button" data-z="x" aria-label="Đóng">✕</button></div><div class="lbp-zbox xm-origbox">${phPages.map((id, k) => `<figure class="xm-pg"><figcaption>Trang ${k + 1}/${phPages.length}</figcaption><img loading="lazy" src="/api/img/${encodeURIComponent(id)}" alt="Trang ${k + 1} của đề"></figure>`).join('')}</div>`;
+    document.body.append(ov);
+    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    const close = () => { ov.remove(); document.removeEventListener('keydown', key, true); };
+    document.addEventListener('keydown', key, true);
+    ov.onclick = e => { if (e.target.closest('[data-z]') || e.target === ov) close(); };
   };
   const sheetOpen = on => xm.classList.toggle('sheet-open', on);
   $('#xsb', b).onclick = () => sheetOpen(true); $('.xs-close', b).onclick = () => sheetOpen(false);
@@ -3593,7 +3606,20 @@ const LBPhoto = (() => {
     set(1);
   }
   document.addEventListener('click', e => { const im = e.target.closest && e.target.closest('img[data-zoom]'); if (im) zoom(im.currentSrc || im.src); });
-  return {pick, upload, editor, zoom, src};
+  // OCR từng dòng trên canvas (Tesseract chạy ngay trên máy): [{text, x0, y0, x1, y1}] theo pixel của canvas
+  const ocrLines = async (cv, o = {}) => {
+    const ms = o.timeout || 60000; let to;
+    try {
+      const w = await getOcr();
+      const data = await Promise.race([w.recognize(cv, {}, {blocks: true}).then(r => r.data), new Promise((_, no) => { to = setTimeout(() => no(new Error('Nhận dạng chữ quá lâu (quá ' + Math.round(ms / 1000) + ' giây)')), ms); })]);
+      let ls = data.lines;
+      if (!ls && data.blocks) ls = data.blocks.flatMap(b => (b.paragraphs || []).flatMap(p => p.lines || []));
+      return (ls || []).map(l => ({text: fixOcr((l.text || '').replace(/\s+/g, ' ').trim()), x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1})).filter(l => l.text);
+    } catch (e) {
+      throw new Error(/[ăâêôơưđàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/i.test(e.message) ? e.message : 'Không nhận dạng được chữ trên trang ảnh: ' + (e.message || 'lỗi không rõ'));
+    } finally { clearTimeout(to); }
+  };
+  return {pick, upload, editor, zoom, src, ocrLines};
 })();
 window.LBPhoto = LBPhoto;
 

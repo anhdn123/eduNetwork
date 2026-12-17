@@ -748,7 +748,31 @@ if (!document.getElementById('pe-style')) {
 .pe-sol{width:100%;min-height:54px;font-size:16px;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:6px}
 .pe-thumbs{display:flex;flex-wrap:wrap;gap:8px}.pe-thumbs img{width:70px;height:90px;object-fit:cover;border-radius:6px;border:1px solid #e4e7ec}
 .pe-lay{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-@media(max-width:760px){.pe-fill{grid-template-columns:minmax(0,1fr)}.pe-imgs{position:static;max-height:60vh}.pe-lay{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+.pe-qi{flex:0 0 100%;max-width:100%;max-height:150px;object-fit:contain;object-position:left top;cursor:zoom-in;border:1px solid #e4e7ec;border-radius:6px;background:#fff;box-sizing:border-box}
+.pe-cutbadge{display:inline-block;font-size:11px;color:#92400e;background:#fff7e6;border:1px solid #fcd9a0;border-radius:999px;padding:1px 7px;margin-top:3px}.pe-cutbadge.ok{color:#166534;background:#ecfdf3;border-color:#abefc6}
+.pc-wrap{min-width:0}
+.pc-bar{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid #e4e7ec;padding:8px 0;margin-bottom:8px}
+.pc-btns{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pc-status{margin-top:6px;font-size:13px;font-weight:600;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.pc-status.ok{color:#166534}.pc-status.warn{color:#b45309}.pc-status.busy{color:#2a2b86}
+.pc-status small{font-weight:400;color:#667085}
+.pc-help{font-size:12px;color:#667085;margin:0 0 10px}
+.pc-page{position:relative;margin:0 auto 14px;max-width:900px;border:1px solid #cbd5e1;background:#fff;box-sizing:border-box}
+.pc-page img{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none}
+.pc-pn{position:absolute;right:6px;bottom:6px;background:rgba(15,23,42,.65);color:#fff;font-size:11px;border-radius:6px;padding:1px 6px;pointer-events:none}
+.pc-ov{position:absolute;left:0;top:0;right:0;bottom:0;cursor:crosshair}
+.pc-seg{position:absolute;left:0;right:0;pointer-events:none;box-sizing:border-box;background:rgba(42,43,134,.06);border-top:1px solid rgba(42,43,134,.18)}
+.pc-seg.cont{background:rgba(252,175,22,.16)}
+.pc-seg.skip{background:rgba(100,116,139,.55)}
+.pc-tag{position:absolute;left:4px;top:14px;z-index:2;pointer-events:auto;display:flex;flex-wrap:wrap;gap:3px 4px;align-items:center;background:rgba(255,255,255,.95);border:1px solid #cbd5e1;border-radius:8px;padding:2px 4px;font-size:12px;max-width:calc(100% - 44px);box-sizing:border-box;cursor:default}
+.pc-tag small{color:#667085}
+.pc-b{font-size:11px;min-height:26px;padding:0 7px;border:1px solid #cbd5e1;background:#fff;border-radius:6px;cursor:pointer;color:#334155}
+.pc-b.on{background:#2a2b86;color:#fff;border-color:#2a2b86}
+.pc-line{position:absolute;left:0;right:0;height:24px;margin-top:-12px;z-index:3;cursor:ns-resize;touch-action:none}
+.pc-line:before{content:"";position:absolute;left:0;right:0;top:11px;border-top:2px dashed #e11d48}
+.pc-line:after{content:"";position:absolute;left:50%;top:6px;width:44px;height:12px;margin-left:-22px;border-radius:6px;background:#e11d48;opacity:.85}
+.pc-x{position:absolute;right:4px;top:0;width:24px;height:24px;border-radius:50%;border:1px solid #e11d48;background:#fff;color:#e11d48;font-size:12px;line-height:1;padding:0;cursor:pointer;z-index:4}
+@media(max-width:760px){.pe-fill{grid-template-columns:minmax(0,1fr)}.pe-imgs{position:static;max-height:60vh}.pe-lay{grid-template-columns:repeat(2,minmax(0,1fr))}.pc-page{max-width:100%}.pc-tag{font-size:11px}}`;
   document.head.append(st);
 }
 const PE_STATUS = {draft: '<span class="pill">Nháp</span>', submitted: '<span class="pill warn">Học sinh gửi · chờ đáp án</span>', published: '<span class="pill ok">Đã công bố</span>'};
@@ -762,7 +786,7 @@ async function drawPhoto() {
     ${list.map(x => { const nq = (x.layout ? (x.layout.mcq || 0) + (x.layout.tf || 0) + (x.layout.short || 0) : 0), ess = x.layout ? (x.layout.essay || 0) : 0;
       return `<tr data-p="${x.id}"><td><a href="#" data-x="open" style="font-weight:700;color:inherit">${esc(x.title)}</a><br><small style="color:#667085">${esc([x.grade ? 'Khối ' + x.grade : '', x.subject].filter(Boolean).join(' · '))}${x.note ? ' · ' + esc(x.note) : ''}</small></td>
       <td>${x.from_student ? `Học sinh ${esc(x.from_student.name)}${x.from_student.class_name ? ' · ' + esc(x.from_student.class_name) : ''}` : 'Tôi'}</td><td>${x.n_pages}</td>
-      <td>${x.n_questions}${ess ? ` <small style="color:#667085">(${ess} tự luận)</small>` : ''}</td><td>${x.n_keyed}/${nq || x.n_questions}</td><td>${PE_STATUS[x.status] || esc(x.status)}</td>
+      <td>${x.n_questions}${ess ? ` <small style="color:#667085">(${ess} tự luận)</small>` : ''}${x.n_cropped !== undefined ? `<br><span class="pe-cutbadge ${x.n_cropped && x.n_cropped >= x.n_questions ? 'ok' : ''}">✂ đã cắt ${+x.n_cropped || 0}/${x.n_questions}</span>` : ''}</td><td>${x.n_keyed}/${nq || x.n_questions}</td><td>${PE_STATUS[x.status] || esc(x.status)}</td>
       <td style="font-size:12px">${(x.library_ids || []).length ? `📚 ${x.library_ids.length} đề trong kho<br>` : ''}${x.used && (x.used.submissions || x.used.attempts) ? `${x.used.submissions} bài nộp · ${x.used.attempts} lượt` : (x.exam_id ? 'Đã công bố' : '—')}</td>
       <td style="text-align:right;white-space:nowrap"><button class="btn btn-blue sm" data-x="open">Mở / điền đáp án</button> <button class="btn btn-outline sm" data-x="lib">📚 Đưa vào kho</button> <button class="btn btn-outline sm" data-x="assign">📤 Giao bài</button> <button class="btn btn-outline sm" data-x="del" style="color:#b91c1c">Xóa</button></td></tr>`; }).join('')}</table></div>`
       : '<div class="empty">Chưa có đề nào.<br>Bấm “＋ Tạo đề từ ảnh” để chụp đề giấy thành đề online.</div>'}</div>`;
@@ -818,7 +842,7 @@ function peCreate() {
     const btn = $('#pe-save', m.b); btn.disabled = true;
     try {
       const r = await api.post('/api/photo-exams', {title, grade: $('#pe-grade', m.b).value.trim(), subject: $('#pe-subject', m.b).value.trim(), pages, layout, note: $('#pe-note', m.b).value.trim()});
-      m.close(); toast('Đã tạo đề ảnh'); await peFill(r.id);
+      m.close(); toast('Đã tạo đề ảnh · hãy cắt đề thành từng câu'); await peCut(r.id);
     } catch (er) { btn.disabled = false; fail(er); }
   };
 }
@@ -834,13 +858,15 @@ async function peFill(id) {
   const off = {mcq: 0, tf: N.mcq, short: N.mcq + N.tf, essay: N.mcq + N.tf + N.short};
   const solBox = n => { const q = qid(n), has = keys.sol[q]; return `<span class="pe-solbtn" data-sol="${q}">${has ? '✎ lời giải' : '＋ lời giải'}</span><div style="width:100%" data-solbox="${q}" ${has ? '' : 'hidden'}><textarea class="pe-sol" data-solta="${q}" maxlength="2000" placeholder="Lời giải (tùy chọn)">${esc(has || '')}</textarea></div>`; };
   const letters = 'ABCD';
+  const QI = Array.isArray(d.qimgs) ? d.qimgs : [], nCut = QI.filter(Boolean).length, nAll = N.mcq + N.tf + N.short + N.essay;
+  const qi = k => QI[k] && typeof QI[k] === 'string' ? `<img class="pe-qi" src="${peImg(QI[k])}" data-zoom="${peImg(QI[k])}" alt="Ảnh câu ${k + 1}" loading="lazy">` : '';
   let h = '';
-  if (N.mcq) h += `<h3 style="margin:10px 0 4px;font-size:15px">Phần I · Trắc nghiệm (${N.mcq} câu)</h3>` + keys.mcq.map((v, i) => `<div class="pe-q" data-k="mcq" data-i="${i}"><b>${i + 1}.</b>${[0, 1, 2, 3].map(o => `<button type="button" class="pe-opt ${v === o ? 'on' : ''}" data-v="${o}">${letters[o]}</button>`).join('')}${solBox(off.mcq + i + 1)}</div>`).join('');
-  if (N.tf) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần II · Đúng/sai (${N.tf} câu)</h3>` + keys.tf.map((r, i) => `<div class="pe-q" data-k="tf" data-i="${i}"><b>${off.mcq + i + 1}.</b><div class="pe-tf">${r.map((v, j) => `<span>${'abcd'[j]})<button type="button" class="pe-opt tf d ${v === 0 ? 'on' : ''}" data-j="${j}" data-v="0">Đ</button><button type="button" class="pe-opt tf s ${v === 1 ? 'on' : ''}" data-j="${j}" data-v="1">S</button></span>`).join('')}</div>${solBox(off.tf + i + 1)}</div>`).join('');
-  if (N.short) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần III · Trả lời ngắn (${N.short} câu)</h3><p style="font-size:12px;color:#667085;margin:0">Đáp án là số, số thập phân dùng dấu phẩy, ví dụ 1,25. Số vô tỉ làm tròn 2 chữ số thập phân.</p>` + keys.short.map((v, i) => `<div class="pe-q" data-k="short" data-i="${i}"><b>${off.short + i + 1}.</b><input class="pe-short" inputmode="decimal" maxlength="40" value="${esc(v || '')}" placeholder="vd 1,25">${solBox(off.short + i + 1)}</div>`).join('');
-  if (N.essay) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần IV · Tự luận (${N.essay} câu, giáo viên chấm tay)</h3>` + Array.from({length: N.essay}, (_, i) => `<div class="pe-q"><b>${off.essay + i + 1}.</b><span style="font-size:12px;color:#667085">Không có đáp án tự động</span>${solBox(off.essay + i + 1)}</div>`).join('');
+  if (N.mcq) h += `<h3 style="margin:10px 0 4px;font-size:15px">Phần I · Trắc nghiệm (${N.mcq} câu)</h3>` + keys.mcq.map((v, i) => `<div class="pe-q" data-k="mcq" data-i="${i}"><b>${i + 1}.</b>${qi(i)}${[0, 1, 2, 3].map(o => `<button type="button" class="pe-opt ${v === o ? 'on' : ''}" data-v="${o}">${letters[o]}</button>`).join('')}${solBox(off.mcq + i + 1)}</div>`).join('');
+  if (N.tf) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần II · Đúng/sai (${N.tf} câu)</h3>` + keys.tf.map((r, i) => `<div class="pe-q" data-k="tf" data-i="${i}"><b>${off.mcq + i + 1}.</b>${qi(off.tf + i)}<div class="pe-tf">${r.map((v, j) => `<span>${'abcd'[j]})<button type="button" class="pe-opt tf d ${v === 0 ? 'on' : ''}" data-j="${j}" data-v="0">Đ</button><button type="button" class="pe-opt tf s ${v === 1 ? 'on' : ''}" data-j="${j}" data-v="1">S</button></span>`).join('')}</div>${solBox(off.tf + i + 1)}</div>`).join('');
+  if (N.short) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần III · Trả lời ngắn (${N.short} câu)</h3><p style="font-size:12px;color:#667085;margin:0">Đáp án là số, số thập phân dùng dấu phẩy, ví dụ 1,25. Số vô tỉ làm tròn 2 chữ số thập phân.</p>` + keys.short.map((v, i) => `<div class="pe-q" data-k="short" data-i="${i}"><b>${off.short + i + 1}.</b>${qi(off.short + i)}<input class="pe-short" inputmode="decimal" maxlength="40" value="${esc(v || '')}" placeholder="vd 1,25">${solBox(off.short + i + 1)}</div>`).join('');
+  if (N.essay) h += `<h3 style="margin:14px 0 4px;font-size:15px">Phần IV · Tự luận (${N.essay} câu, giáo viên chấm tay)</h3>` + Array.from({length: N.essay}, (_, i) => `<div class="pe-q"><b>${off.essay + i + 1}.</b>${qi(off.essay + i)}<span style="font-size:12px;color:#667085">Không có đáp án tự động</span>${solBox(off.essay + i + 1)}</div>`).join('');
   view.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><div><button class="btn btn-outline sm" id="pe-back">← Danh sách</button> <b style="font-size:17px;margin-left:6px">${esc(d.title)}</b>${d.from_student ? ` <small style="color:#667085">· học sinh ${esc(d.from_student.name)} gửi</small>` : ''}</div>
-      <div class="lb-row"><button class="btn btn-blue sm" id="pe-savekeys">💾 Lưu đáp án</button> <button class="btn btn-outline sm" id="pe-lib">📚 Đưa vào kho</button> <button class="btn btn-outline sm" id="pe-assign">📤 Giao bài</button></div></div>
+      <div class="lb-row"><button class="btn btn-blue sm" id="pe-savekeys">💾 Lưu đáp án</button> <button class="btn btn-outline sm" id="pe-cut">✂ Cắt câu${nCut ? ` (${nCut}/${nAll})` : ''}</button> <button class="btn btn-outline sm" id="pe-lib">📚 Đưa vào kho</button> <button class="btn btn-outline sm" id="pe-assign">📤 Giao bài</button></div></div>
     ${d.note ? `<p style="font-size:12px;color:#667085;margin:0 0 8px">Ghi chú: ${esc(d.note)}</p>` : ''}
     <div class="pe-fill"><div class="pe-imgs">${(d.pages || []).map((p, i) => `<img src="${peImg(p)}" alt="Trang ${i + 1}" data-zoom="${peImg(p)}" loading="lazy">`).join('')}</div>
     <div style="min-width:0"><div style="background:#f8fafc;border:1px solid #e4e7ec;border-radius:10px;padding:8px;margin-bottom:8px"><div style="font-size:12px;font-weight:700;color:#667085;margin-bottom:4px">NHẬP NHANH</div>
@@ -849,7 +875,8 @@ async function peFill(id) {
       <button type="button" class="btn btn-outline sm" id="pe-qgo" style="margin-top:6px">Áp dụng</button></div>
     <div id="pe-grid">${h}</div></div></div></div>`;
   $('#pe-back').onclick = () => drawPhoto();
-  $$('[data-zoom]', view).forEach(im => im.onclick = () => window.open(im.dataset.zoom, '_blank'));
+  $$('[data-zoom]', view).forEach(im => im.onclick = () => { if (window.LBPhoto && window.LBPhoto.zoom) window.LBPhoto.zoom(im.dataset.zoom); else window.open(im.dataset.zoom, '_blank'); });
+  $('#pe-cut').onclick = () => peCut(id).catch(fail);
   const grid = $('#pe-grid');
   const repaint = () => {
     $$('.pe-q[data-k="mcq"]', grid).forEach(r => $$('.pe-opt', r).forEach(b => b.classList.toggle('on', keys.mcq[+r.dataset.i] === +b.dataset.v)));
@@ -898,6 +925,297 @@ async function peFill(id) {
   $('#pe-savekeys').onclick = () => save().catch(fail);
   $('#pe-lib').onclick = async () => { try { await save(); await pePublish(await api.get('/api/photo-exams/' + id), 'lib'); } catch (e) { fail(e); } };
   $('#pe-assign').onclick = async () => { try { await save(); await pePublish(await api.get('/api/photo-exams/' + id), 'assign'); } catch (e) { fail(e); } };
+}
+/* ---------- Trình cắt câu: kéo đường cắt trên ảnh đề → ảnh riêng từng câu ---------- */
+const PC_SEC = [['mcq', 'I. Trắc nghiệm'], ['tf', 'II. Đúng-sai'], ['short', 'III. Trả lời ngắn'], ['essay', 'IV. Tự luận']];
+const PC_RE_Q = /^[\s|\[(]*c[aâăáàảãạấầẩẫậắằẳẵặ]u\s*(?:h[oỏóòõọ]i\s*)?(\d{1,3})\b/i;
+// "PHẦN II" — OCR hay đọc sai dấu (PHÀN, PHẢN, PHẨN…) và số La Mã (Il, lI, 11, IL) → nhận mọi biến thể rồi chuẩn hóa
+const PC_RE_SEC = /^[\s|\[(]*P\s?H\s?[^\s\d]{1,3}\s?N\s*[.:]?\s*(IV|[IL1l|]{1,3}|[2-4])(?![A-Za-z0-9])/i;
+const pcSecNo = g => /^[2-4]$/.test(g) ? +g : ({I: 1, II: 2, III: 3, IV: 4})[g.toUpperCase().replace(/[L1|]/g, 'I')] || 0;
+const pcClamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const pcLoadImg = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('Không tải được ảnh trang đề')); im.src = src; });
+function pcCanvas(im, w) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = Math.max(1, Math.round(w * im.naturalHeight / im.naturalWidth));
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0, cv.width, cv.height);
+  return cv;
+}
+/* Đánh số đoạn qua các trang: trả {res[p][s] = {skip} | {q, cont}, n} */
+function pcNumber(st) {
+  let q = 0, any = false; const res = [];
+  st.pages.forEach((pg, p) => {
+    res[p] = [];
+    for (let s = 0; s <= pg.lines.length; s++) {
+      if (pg.skip.includes(s)) { res[p][s] = {skip: true}; continue; }
+      const cont = pg.cont.includes(s) && any;
+      if (!cont) q++;
+      any = true; res[p][s] = {q, cont};
+    }
+  });
+  return {res, n: q};
+}
+const pcBounds = (pg, s) => [s ? pg.lines[s - 1] : 0, s < pg.lines.length ? pg.lines[s] : 1];
+/* Dự phòng: tìm các dải trắng ngang (khoảng cách giữa các câu) */
+function pcGaps(im) {
+  const W = 300, cv = pcCanvas(im, W), H = cv.height, d = cv.getContext('2d').getImageData(0, 0, W, H).data;
+  const lum = new Float32Array(W * H); let sum = 0;
+  for (let i = 0; i < W * H; i++) { const l = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; lum[i] = l; sum += l; }
+  const thr = sum / (W * H) * 0.7, blank = [];
+  for (let y = 0; y < H; y++) { let c = 0; for (let x = 0; x < W; x++) if (lum[y * W + x] < thr) c++; blank.push(c / W <= 0.008); }
+  const out = []; let y = 0;
+  while (y < H) {
+    if (!blank[y]) { y++; continue; }
+    let e = y; while (e < H && blank[e]) e++;
+    if (y > 0 && e < H && (e - y) / H >= 0.012) out.push({y: (y + e) / 2 / H, len: (e - y) / H});
+    y = e;
+  }
+  return out;
+}
+/* Vùng có chữ của một đoạn ảnh (bỏ lề trắng): trả {x0,x1,y0,y1} theo tọa độ ảnh gốc */
+function pcInk(im, sy, sh) {
+  const SW = 360, SH = Math.max(4, Math.min(600, Math.round(sh * SW / im.naturalWidth)));
+  const c = document.createElement('canvas'); c.width = SW; c.height = SH;
+  const g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(im, 0, sy, im.naturalWidth, sh, 0, 0, SW, SH);
+  let d; try { d = g.getImageData(0, 0, SW, SH).data; } catch (e) { return {x0: 0, x1: im.naturalWidth, y0: sy, y1: sy + sh}; }
+  let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+  const thr = sum / (SW * SH) * 0.72, col = new Uint16Array(SW), row = new Uint16Array(SH);
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) { const i = (y * SW + x) * 4; if (d[i] + d[i + 1] + d[i + 2] < thr) { col[x]++; row[y]++; } }
+  const first = (a, n, min) => { for (let i = 0; i < n; i++) if (a[i] > min) return i; return -1; };
+  const last = (a, n, min) => { for (let i = n - 1; i >= 0; i--) if (a[i] > min) return i; return -1; };
+  const cx0 = first(col, SW, 0), cx1 = last(col, SW, 0), ry0 = first(row, SH, 0), ry1 = last(row, SH, 0);
+  if (cx0 < 0 || ry0 < 0) return null;   // đoạn trắng hoàn toàn
+  const kx = im.naturalWidth / SW, ky = sh / SH;
+  return {x0: cx0 * kx, x1: (cx1 + 1) * kx, y0: sy + ry0 * ky, y1: sy + (ry1 + 1) * ky};
+}
+/* Cắt các đoạn của một câu từ ảnh gốc, bỏ lề trắng (trái/phải theo vùng chữ chung, trên/dưới từng đoạn), ghép dọc, lề 12px, rộng tối đa 1400px */
+function pcRender(st, segs) {
+  let parts = segs.map(([p, s]) => {
+    const im = st.imgs[p], [y0, y1] = pcBounds(st.pages[p], s), sy = y0 * im.naturalHeight, sh = Math.max(1, (y1 - y0) * im.naturalHeight);
+    return {im, sy, sh, ink: pcInk(im, sy, sh)};
+  });
+  const inked = parts.filter(t => t.ink); if (inked.length) parts = inked;
+  const nw = Math.max(...parts.map(t => t.im.naturalWidth)), padX = nw * 0.015;
+  let x0 = Math.max(0, Math.min(...parts.map(t => t.ink ? t.ink.x0 : 0)) - padX), x1 = Math.min(nw, Math.max(...parts.map(t => t.ink ? t.ink.x1 : nw)) + padX);
+  if (x1 - x0 < nw * 0.25) { x0 = 0; x1 = nw; }   // vùng chữ quá hẹp (nhiễu) → giữ nguyên chiều ngang
+  const sw = x1 - x0, W = Math.min(1400, Math.round(sw));
+  parts = parts.map(t => {
+    const padY = t.im.naturalHeight * 0.006, a = t.ink ? Math.max(t.sy, t.ink.y0 - padY) : t.sy, b = t.ink ? Math.min(t.sy + t.sh, t.ink.y1 + padY) : t.sy + t.sh;
+    const sh = Math.max(1, b - a);
+    return {im: t.im, sy: a, sh, dh: Math.max(1, Math.round(sh * W / sw))};
+  });
+  const cv = document.createElement('canvas'); cv.width = W + 24; cv.height = parts.reduce((a, b) => a + b.dh, 0) + 24;
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+  let y = 12; parts.forEach(t => { cx.drawImage(t.im, x0, t.sy, sw, t.sh, 12, y, W, t.dh); y += t.dh; });
+  let q = 0.85, url = cv.toDataURL('image/jpeg', q);
+  while (url.length > 3.8e6 && q > 0.5) { q -= 0.15; url = cv.toDataURL('image/jpeg', q); }
+  return url;
+}
+async function peCut(id) {
+  const d = await api.get('/api/photo-exams/' + id);
+  const pageIds = d.pages || [];
+  if (!pageIds.length) { toast('Đề này chưa có ảnh trang để cắt'); return peFill(id); }
+  view.innerHTML = '<div class="card"><div class="empty">Đang tải ảnh đề…</div></div>';
+  let imgs;
+  try { imgs = await Promise.all(pageIds.map(i => pcLoadImg(peImg(i)))); } catch (e) { fail(e); return peFill(id); }
+  const L0 = d.layout || {};
+  const st = window.__pcState = {layout: {mcq: L0.mcq || 0, tf: L0.tf || 0, short: L0.short || 0, essay: L0.essay || 0}, layoutChanged: false, pages: pageIds.map(() => ({lines: [], skip: [], cont: []})), imgs, busy: '', detLay: null};
+  const used = !!(d.used && (d.used.submissions || d.used.attempts));
+  const total = () => st.layout.mcq + st.layout.tf + st.layout.short + st.layout.essay;
+  const secOf = q => { let c = 0; for (const [k, l] of PC_SEC) { c += st.layout[k]; if (q <= c) return l; } return 'Thừa so với số câu'; };
+  let hasCuts = false;
+  const C = d.cuts;
+  if (C && Array.isArray(C.pages) && C.pages.length === pageIds.length) {
+    const ok = C.pages.every(pg => pg && Array.isArray(pg.lines) && pg.lines.every(v => typeof v === 'number' && v >= 0 && v <= 1));
+    if (ok) {
+      st.pages = C.pages.map(pg => { const lines = pg.lines.slice().sort((a, b) => a - b), mx = lines.length; const f = a => [...new Set((Array.isArray(a) ? a : []).filter(v => Number.isInteger(v) && v >= 0 && v <= mx))]; return {lines, skip: f(pg.skip), cont: f(pg.cont)}; });
+      hasCuts = true;
+    }
+  }
+  view.innerHTML = `<div class="card pc-wrap"><div class="pc-bar"><div class="pc-btns"><button type="button" class="btn btn-outline sm" id="pc-back">← Quay lại</button><b style="font-size:15px;margin:0 4px">✂ Cắt câu · ${esc(d.title)}</b>
+    <button type="button" class="btn btn-outline sm" id="pc-auto">🪄 Tự dò câu</button> <button type="button" class="btn btn-outline sm" id="pc-add">＋ Thêm đường cắt</button> <button type="button" class="btn btn-blue sm" id="pc-save">💾 Lưu & cắt câu</button></div>
+    <div class="pc-status" id="pc-status"></div></div>
+    <p class="pc-help">Kéo đường đỏ để chỉnh vị trí cắt; bấm vào vùng trống của trang để thêm đường cắt mới, bấm ✕ để xóa. Mỗi đoạn giữa hai đường là một câu. Dùng <b>Bỏ qua</b> cho phần đầu đề, hướng dẫn, tiêu đề phần; dùng <b>Nối câu trước</b> khi câu bị ngắt sang trang sau.</p>
+    <div id="pc-pages">${pageIds.map((_, p) => `<div class="pc-page" data-p="${p}"><img src="${esc(imgs[p].src)}" alt="Trang ${p + 1}" draggable="false"><div class="pc-ov" data-p="${p}"></div><span class="pc-pn">Trang ${p + 1}/${pageIds.length}</span></div>`).join('')}</div></div>`;
+  const root = $('.pc-wrap', view), box = $('#pc-status'), pagesEl = $('#pc-pages');
+  const alive = () => document.body.contains(root);
+  const setBtns = () => ['#pc-auto', '#pc-add', '#pc-save', '#pc-back'].forEach(s => { const b = $(s); if (b && s !== '#pc-back') b.disabled = !!st.busy; });
+  function paintStatus() {
+    const {n} = pcNumber(st), T = total();
+    setBtns();
+    if (st.busy) { box.className = 'pc-status busy'; box.innerHTML = esc(st.busy); return; }
+    let h;
+    if (n === T) { box.className = 'pc-status ok'; h = `Đã cắt ${n}/${T} câu ✓`; }
+    else {
+      box.className = 'pc-status warn';
+      h = `Đã cắt ${n}/${T} câu — ${n < T ? `thiếu ${T - n}` : `thừa ${n - T}`} câu so với số câu theo phần. <small>${n < T ? 'Thêm đường cắt, hoặc bấm Tự dò câu.' : 'Xóa bớt đường cắt, hoặc bật Bỏ qua cho đoạn tiêu đề / hướng dẫn.'} Câu bị ngắt sang trang sau: bật “Nối câu trước”.</small>`;
+    }
+    const dl = st.detLay;
+    if (dl) {
+      const dt = dl.mcq + dl.tf + dl.short + dl.essay, same = PC_SEC.every(([k]) => dl[k] === st.layout[k]);
+      h += ` <small>Dò theo PHẦN: I ${dl.mcq} · II ${dl.tf} · III ${dl.short} · IV ${dl.essay} (tổng ${dt})</small>`;
+      if (!same && !used) h += ` <button type="button" class="btn btn-outline sm" id="pc-uselay">Dùng số câu theo phần đã dò</button>`;
+    }
+    box.innerHTML = h;
+    const ul = $('#pc-uselay', box);
+    if (ul) ul.onclick = () => {
+      const t = dl.mcq + dl.tf + dl.short + dl.essay;
+      if (t < 1 || t > 120 || dl.tf > 40) return toast('Số câu dò được không hợp lệ (tổng 1–120, đúng/sai tối đa 40)');
+      st.layout = {mcq: dl.mcq, tf: dl.tf, short: dl.short, essay: dl.essay}; st.layoutChanged = true; paint(); toast('Đã đổi số câu từng phần theo kết quả dò, sẽ áp dụng khi bấm Lưu');
+    };
+  }
+  const placeSegs = p => {
+    const pg = st.pages[p];
+    $$(`.pc-seg[data-p="${p}"]`, pagesEl).forEach(el => { const [a, b] = pcBounds(pg, +el.dataset.s); el.style.top = a * 100 + '%'; el.style.height = Math.max(0, b - a) * 100 + '%'; });
+  };
+  function paint() {
+    const {res} = pcNumber(st);
+    st.pages.forEach((pg, p) => {
+      let h = '';
+      for (let s = 0; s <= pg.lines.length; s++) {
+        const r = res[p][s], [a, b] = pcBounds(pg, s);
+        const cls = r.skip ? 'skip' : r.cont ? 'cont' : '', attr = r.skip ? 'data-skip="1"' : `data-q="${r.q}"${r.cont ? ' data-cont="1"' : ''}`;
+        const lab = r.skip ? '<b>Bỏ qua</b>' : r.cont ? `<b>↳ nối câu ${r.q}</b>` : `<b>Câu ${r.q}</b> <small>${secOf(r.q)}</small>`;
+        h += `<div class="pc-seg ${cls}" data-p="${p}" data-s="${s}" ${attr} style="top:${a * 100}%;height:${Math.max(0, b - a) * 100}%"><div class="pc-tag">${lab}
+          <button type="button" class="pc-b ${r.skip ? 'on' : ''}" data-skip-toggle aria-pressed="${!!r.skip}">Bỏ qua</button>${p === 0 && s === 0 ? '' : `<button type="button" class="pc-b ${pg.cont.includes(s) && !r.skip ? 'on' : ''}" data-cont-toggle aria-pressed="${pg.cont.includes(s)}">Nối câu trước</button>`}</div></div>`;
+      }
+      pg.lines.forEach((y, i) => { h += `<div class="pc-line" data-p="${p}" data-i="${i}" style="top:${y * 100}%"><button type="button" class="pc-x" data-del title="Xóa đường cắt" aria-label="Xóa đường cắt">✕</button></div>`; });
+      $(`.pc-ov[data-p="${p}"]`, pagesEl).innerHTML = h;
+    });
+    paintStatus();
+  }
+  const addLine = (p, y) => {
+    const pg = st.pages[p]; y = pcClamp(y, 0.005, 0.995);
+    if (pg.lines.some(v => Math.abs(v - y) < 0.006)) return;
+    const k = pg.lines.filter(v => v < y).length;
+    pg.lines.splice(k, 0, y);
+    pg.skip = pg.skip.flatMap(s => s < k ? [s] : s === k ? [k, k + 1] : [s + 1]);
+    pg.cont = pg.cont.flatMap(s => s < k ? [s] : s === k ? [k] : [s + 1]);
+    paint();
+  };
+  const delLine = (p, i) => {
+    const pg = st.pages[p]; pg.lines.splice(i, 1);
+    const f = a => a.filter(s => s !== i + 1).map(s => s > i + 1 ? s - 1 : s);
+    pg.skip = f(pg.skip); pg.cont = f(pg.cont); paint();
+  };
+  const tog = (arr, other, s) => { const k = arr.indexOf(s); if (k >= 0) arr.splice(k, 1); else { arr.push(s); const j = other.indexOf(s); if (j >= 0) other.splice(j, 1); } };
+  pagesEl.addEventListener('click', e => {
+    if (st.busy) return;
+    const seg = e.target.closest('.pc-seg'), ln = e.target.closest('.pc-line');
+    if (e.target.closest('[data-skip-toggle]')) { const pg = st.pages[+seg.dataset.p]; tog(pg.skip, pg.cont, +seg.dataset.s); return paint(); }
+    if (e.target.closest('[data-cont-toggle]')) { const pg = st.pages[+seg.dataset.p]; tog(pg.cont, pg.skip, +seg.dataset.s); return paint(); }
+    if (e.target.closest('[data-del]')) return delLine(+ln.dataset.p, +ln.dataset.i);
+    if (e.target.classList.contains('pc-ov')) { const r = e.target.getBoundingClientRect(); addLine(+e.target.dataset.p, (e.clientY - r.top) / r.height); }
+  });
+  pagesEl.addEventListener('pointerdown', e => {
+    const ln = e.target.closest('.pc-line');
+    if (!ln || e.target.closest('.pc-x') || st.busy) return;
+    e.preventDefault();
+    const p = +ln.dataset.p, i = +ln.dataset.i, pg = st.pages[p], ov = ln.parentNode;
+    try { ln.setPointerCapture(e.pointerId); } catch (er) { /* bỏ qua */ }
+    const mv = ev => {
+      const r = ov.getBoundingClientRect(), lo = (i > 0 ? pg.lines[i - 1] : 0) + 0.004, hi = Math.max(lo, (i < pg.lines.length - 1 ? pg.lines[i + 1] : 1) - 0.004);
+      pg.lines[i] = pcClamp((ev.clientY - r.top) / r.height, lo, hi); ln.style.top = pg.lines[i] * 100 + '%'; placeSegs(p);
+    };
+    const up = () => { ln.removeEventListener('pointermove', mv); ln.removeEventListener('pointerup', up); ln.removeEventListener('pointercancel', up); paint(); };
+    ln.addEventListener('pointermove', mv); ln.addEventListener('pointerup', up); ln.addEventListener('pointercancel', up);
+  });
+  $('#pc-back').onclick = () => { if (!st.busy) peFill(id).catch(fail); };
+  $('#pc-add').onclick = () => {
+    const mid = innerHeight / 2; let p = 0, y = 0.5, best = 1e9;
+    $$('.pc-page', pagesEl).forEach((el, i) => { const r = el.getBoundingClientRect(); const dist = mid < r.top ? r.top - mid : mid > r.bottom ? mid - r.bottom : 0; if (dist < best) { best = dist; p = i; y = pcClamp((mid - r.top) / r.height, 0.02, 0.98); } });
+    addLine(p, y);
+  };
+
+  /* Tự dò câu: OCR theo dòng; không được thì tìm khoảng trắng */
+  async function autoDetect(first) {
+    if (st.busy) return;
+    const np = pageIds.length, ocr = window.LBPhoto && window.LBPhoto.ocrLines;
+    const events = pageIds.map(() => []), others = pageIds.map(() => []);
+    let ocrOk = false, ocrErr = '';
+    try {
+      if (ocr) {
+        for (let p = 0; p < np; p++) {
+          st.busy = `Đang đọc trang ${p + 1}/${np}…`; paintStatus();
+          const cv = pcCanvas(imgs[p], 1400), H = cv.height;
+          const lines = (await window.LBPhoto.ocrLines(cv) || []).slice().sort((a, b) => a.y0 - b.y0);
+          for (const l of lines) {
+            const t = String(l.text || '').trim(), y = l.y0 / H;
+            let m;
+            if ((m = t.match(PC_RE_SEC))) events[p].push({t: 'sec', y, num: pcSecNo(m[1])});
+            else if (PC_RE_Q.test(t)) events[p].push({t: 'q', y});
+            else if (t) others[p].push(y);
+          }
+        }
+        ocrOk = true;
+      } else ocrErr = 'Chưa có công cụ đọc chữ';
+    } catch (er) { ocrErr = er && er.message || 'Đọc chữ lỗi'; }
+    if (!alive()) return;
+    const nq = events.reduce((a, e) => a + e.filter(x => x.t === 'q').length, 0);
+    let msg;
+    if (ocrOk && nq >= 2) {
+      const counts = [0, 0, 0, 0, 0]; let cur = 0, sawSec = false, lastQ = false;
+      st.pages = pageIds.map((_, p) => {
+        const evs = events[p], lines = [], skip = [], cont = [], types = []; let seg0 = null;
+        for (const ev of evs) {
+          const y = Math.max(0, ev.t === 'q' ? ev.y - 0.006 : ev.y);
+          if (ev.t === 'sec') { cur = ev.num; sawSec = true; } else counts[cur || 1]++;
+          if (y < 0.012) { seg0 = ev.t; continue; }
+          if (lines.length && y - lines[lines.length - 1] < 0.004) { if (ev.t === 'q') types[lines.length] = 'q'; continue; }
+          lines.push(y); types[lines.length] = ev.t;
+        }
+        const firstY = evs.length ? evs[0].y : 1, textAbove = others[p].some(y => y < firstY - 0.01);
+        if (seg0 === 'sec') skip.push(0);
+        else if (!seg0) { if (p === 0 || !textAbove) skip.push(0); else if (lastQ) cont.push(0); }
+        types.forEach((t, s) => { if (t === 'sec') skip.push(s); });
+        if (lines.length && 1 - lines[lines.length - 1] < 0.02 && !skip.includes(lines.length)) skip.push(lines.length);
+        lastQ = !skip.includes(lines.length);
+        return {lines, skip, cont};
+      });
+      st.detLay = sawSec ? {mcq: counts[1], tf: counts[2], short: counts[3], essay: counts[4]} : null;
+      msg = `Đã dò được ${pcNumber(st).n} câu`;
+    } else {
+      st.busy = 'Đang tìm khoảng trắng giữa các câu…'; paintStatus();
+      await new Promise(r => setTimeout(r, 30));
+      const cands = [];
+      imgs.forEach((im, p) => { try { pcGaps(im).forEach(g => cands.push({p, ...g})); } catch (er) { /* bỏ qua */ } });
+      const k = pcClamp(total() - np, 0, cands.length), pick = cands.slice().sort((a, b) => b.len - a.len).slice(0, k);
+      st.pages = pageIds.map((_, p) => ({lines: pick.filter(g => g.p === p).map(g => g.y).sort((a, b) => a - b), skip: [], cont: []}));
+      st.detLay = null;
+      msg = (ocrErr ? `Không đọc được chữ (${ocrErr}). ` : 'Chữ trong ảnh quá ít để nhận ra “Câu …”. ') + `Đã chia theo khoảng trắng thành ${pcNumber(st).n} đoạn; hãy kiểm tra và chỉnh lại.`;
+    }
+    st.busy = ''; paint(); toast(msg);
+  }
+  $('#pc-auto').onclick = () => {
+    if (st.pages.some(pg => pg.lines.length) && !confirm('Tự dò lại sẽ thay toàn bộ đường cắt hiện có. Tiếp tục?')) return;
+    autoDetect(false).catch(er => { st.busy = ''; paint(); fail(er); });
+  };
+
+  /* Lưu: cắt từ ảnh gốc, tải lên từng câu, rồi PATCH */
+  $('#pc-save').onclick = async () => {
+    if (st.busy) return;
+    const {res, n} = pcNumber(st), T = total();
+    if (!n) return toast('Chưa có câu nào được cắt. Hãy thêm đường cắt hoặc bấm Tự dò câu');
+    if (n < T && !confirm(`Mới cắt ${n}/${T} câu. Các câu còn lại sẽ chưa có ảnh. Vẫn lưu?`)) return;
+    if (n > T && !confirm(`Đã cắt ${n} câu nhưng đề chỉ có ${T} câu. Ảnh các câu thừa sẽ bị bỏ. Vẫn lưu?`)) return;
+    if (!window.LBPhoto || !window.LBPhoto.upload) return toast('Chưa tải được công cụ tải ảnh lên');
+    const qs = [];
+    st.pages.forEach((pg, p) => res[p].forEach((r, s) => { if (r.skip) return; (qs[r.q - 1] = qs[r.q - 1] || []).push([p, s]); }));
+    const m = Math.min(n, T), qimgs = new Array(T).fill(null);
+    try {
+      for (let k = 0; k < m; k++) {
+        st.busy = `Đang lưu ảnh câu ${k + 1}/${m}…`; paintStatus();
+        await new Promise(r => setTimeout(r, 0));
+        qimgs[k] = await window.LBPhoto.upload(pcRender(st, qs[k]));
+      }
+      st.busy = 'Đang lưu đề…'; paintStatus();
+      const cuts = {v: 1, pages: st.pages.map(pg => ({lines: pg.lines.map(v => Math.round(v * 10000) / 10000), skip: pg.skip.slice().sort((a, b) => a - b), cont: pg.cont.slice().sort((a, b) => a - b)}))};
+      const body = {qimgs, cuts}; if (st.layoutChanged) body.layout = st.layout;
+      await api.patch('/api/photo-exams/' + id, body);
+      st.busy = ''; toast(`Đã cắt và lưu ${m} câu`);
+      await peFill(id);
+    } catch (er) { st.busy = ''; if (alive()) paint(); fail(er); }
+  };
+  paint();
+  if (!hasCuts) autoDetect(true).catch(er => { st.busy = ''; if (alive()) paint(); fail(er); });
 }
 /* Công bố đề (dựng exam) rồi đưa vào kho hoặc giao bài */
 async function pePublish(x, mode) {

@@ -632,7 +632,8 @@ def drop_image_if_unused(con, img):
     """Chỉ xóa ảnh khi không còn câu hỏi trong ngân hàng nào và không có đề đã giao nào dùng."""
     used = con.execute("SELECT 1 FROM bank WHERE data LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone() or \
         con.execute("SELECT 1 FROM exams WHERE variations LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone() or \
-        con.execute("SELECT 1 FROM photo_exams WHERE pages LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone()
+        con.execute("SELECT 1 FROM photo_exams WHERE pages LIKE ? OR qimgs LIKE ? LIMIT 1", (f'%"{img}"%', f'%"{img}"%')).fetchone() or \
+        con.execute("SELECT 1 FROM practice WHERE questions LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone()
     if not used:
         con.execute("DELETE FROM images WHERE id=?", (img,))
 
@@ -2855,14 +2856,23 @@ def photo_merge_keys(old, raw, layout, pid) -> dict:
     return keys
 
 
+def photo_fit_qimgs(raw, layout) -> list:
+    """Đưa danh sách ảnh câu về đúng số câu của layout (cắt bớt / thêm null); phần tử không hợp lệ thành null."""
+    raw = raw if isinstance(raw, list) else []
+    return [raw[i] if i < len(raw) and valid_img_id(raw[i]) else None for i in range(sum(layout.values()))]
+
+
 def photo_variation(row) -> dict:
-    """Dựng mã đề từ một dòng photo_exams: câu không có chữ đề (photo:1), có đáp án / lời giải khi giáo viên đã điền."""
+    """Dựng mã đề từ một dòng photo_exams: câu không có chữ đề (photo:1), có đáp án / lời giải khi giáo viên đã điền; có ảnh câu nếu đã cắt."""
     layout, keys = json.loads(row["layout"]), photo_fit_keys(json.loads(row["keys"] or "{}"), json.loads(row["layout"]), row["id"])
+    qimgs = photo_fit_qimgs(json.loads(row["qimgs"] or "[]"), layout)
     qs, idx = [], {t: 0 for t in PHOTO_PARTS}
-    for qid, t in photo_qids(row["id"], layout):
+    for n, (qid, t) in enumerate(photo_qids(row["id"], layout)):
         i = idx[t]
         idx[t] += 1
         q = {"id": qid, "t": t, "q": "", "photo": 1}
+        if qimgs[n]:
+            q["img"] = qimgs[n]
         if t == "mcq":
             q["opts"] = ["A", "B", "C", "D"]
             if keys["mcq"][i] is not None:
@@ -2923,11 +2933,17 @@ def photo_dict(con, r, full=False) -> dict:
         u = con.execute("SELECT u.name, k.name cname FROM users u LEFT JOIN classes k ON k.id=u.class_id WHERE u.id=?", (r["created_by"],)).fetchone()
         fs = {"name": u["name"] if u else "", "class_name": (u["cname"] if u else None) or ""}
     pages = json.loads(r["pages"] or "[]")
+    qimgs = photo_fit_qimgs(json.loads(r["qimgs"] or "[]"), layout)
     d = {"id": r["id"], "title": r["title"], "grade": r["grade"], "subject": r["subject"], "n_pages": len(pages), "layout": layout,
          "n_questions": sum(layout.values()), "n_keyed": n_keyed, "status": r["status"], "from_student": fs, "note": r["note"], "exam_id": r["exam_id"],
-         "library_ids": lids, "used": {"submissions": subs, "attempts": att}, "created_at": r["created_at"], "updated_at": r["updated_at"]}
+         "library_ids": lids, "used": {"submissions": subs, "attempts": att}, "created_at": r["created_at"], "updated_at": r["updated_at"],
+         "n_cropped": sum(1 for x in qimgs if x)}
     if full:
-        d.update({"pages": pages, "keys": keys, "variation": photo_variation(r)})
+        try:
+            cuts = json.loads(r["cuts"] or "{}")
+        except ValueError:
+            cuts = {}
+        d.update({"pages": pages, "keys": keys, "qimgs": qimgs, "cuts": cuts if isinstance(cuts, dict) else {}, "variation": photo_variation(r)})
     return d
 
 
@@ -3013,12 +3029,13 @@ def r_photo_get(c):
 
 
 def _photo_apply(q, nq):
-    for k in ("ans", "sol"):
+    if (q.get("ans"), q.get("sol")) != (nq.get("ans"), nq.get("sol")):
+        q.pop("aiAns", None)   # đáp án đã được giáo viên xác nhận
+    for k in ("ans", "sol", "img"):
         if k in nq:
             q[k] = nq[k]
         else:
             q.pop(k, None)
-    q.pop("aiAns", None)   # đáp án đã được giáo viên xác nhận
 
 
 def photo_sync(con, pid, old_var, new_var, structural) -> dict:
@@ -3026,7 +3043,7 @@ def photo_sync(con, pid, old_var, new_var, structural) -> dict:
     structural (đổi trang / số câu, chỉ khi chưa có ai làm): thay nguyên mã đề ở mọi bản sao."""
     out = {"submissions": 0, "practice": 0, "changed": 0}
     old = {q["id"]: q for q in old_var["questions"]}
-    changes = {q["id"]: q for q in new_var["questions"] if q["id"] in old and (old[q["id"]].get("ans"), old[q["id"]].get("sol")) != (q.get("ans"), q.get("sol"))}
+    changes = {q["id"]: q for q in new_var["questions"] if q["id"] in old and (old[q["id"]].get("ans"), old[q["id"]].get("sol"), old[q["id"]].get("img")) != (q.get("ans"), q.get("sol"), q.get("img"))}
     if not structural and not changes:
         return out
     prefix = f"ph{pid}_"
@@ -3106,11 +3123,39 @@ def r_photo_patch(c):
     else:
         keys = photo_fit_keys(old_keys, layout, r["id"])
     sets["keys"] = json.dumps(keys, ensure_ascii=False)
+    # ảnh cắt từng câu: đổi được cả khi đã có bài nộp (không ảnh hưởng điểm)
+    qimgs = photo_fit_qimgs(json.loads(r["qimgs"] or "[]"), layout)
+    if "qimgs" in b:
+        raw, n = b["qimgs"], sum(layout.values())
+        if not isinstance(raw, list) or len(raw) != n:
+            raise ApiError(400, f"Ảnh cắt phải đủ {n} phần tử, mỗi phần tử là mã ảnh hoặc null")
+        allowed = {c.user["id"], r["created_by"], r["owner_id"]}
+        for x in raw:
+            if x is None:
+                continue
+            if not valid_img_id(x):
+                raise ApiError(400, "Có ảnh cắt không hợp lệ")
+            im = con.execute("SELECT owner_id FROM images WHERE id=?", (x,)).fetchone()
+            if not im or im["owner_id"] not in allowed:
+                raise ApiError(400, "Có ảnh cắt không hợp lệ hoặc không phải ảnh do bạn tải lên")
+        qimgs = list(raw)
+    sets["qimgs"] = json.dumps(qimgs)
+    if "cuts" in b:
+        cuts = b["cuts"]
+        if not isinstance(cuts, dict):
+            raise ApiError(400, "Đường cắt không hợp lệ")
+        blob = json.dumps(cuts, ensure_ascii=False)
+        if len(blob.encode("utf-8")) > 60 * 1024:
+            raise ApiError(400, "Dữ liệu đường cắt quá lớn (tối đa 60 KB)")
+        sets["cuts"] = blob
     sets["updated_at"] = db.now()
     old_var = photo_variation(r)
     con.execute("UPDATE photo_exams SET " + ",".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), r["id"]))
     new_var = photo_variation(con.execute("SELECT * FROM photo_exams WHERE id=?", (r["id"],)).fetchone())
     res = photo_sync(con, r["id"], old_var, new_var, structural)
+    for old_img in {q.get("img") for q in old_var["questions"]} - {q.get("img") for q in new_var["questions"]} - {None}:
+        if valid_img_id(old_img):
+            drop_image_if_unused(con, old_img)   # ảnh câu đã được cắt lại, không còn nơi nào dùng
     audit(con, c.user["id"], "photo_edit", f"{sets.get('title', r['title'])} (#{r['id']}) · chấm lại {res['submissions']} bài, {res['practice']} lượt")
     return {"ok": True, "regraded": res}
 
@@ -3127,7 +3172,7 @@ def r_photo_del(c):
     elif not r or (u["role"] != "admin" and r["owner_id"] != u["id"]):
         raise ApiError(404, "Không tìm thấy đề từ ảnh")
     con.execute("DELETE FROM photo_exams WHERE id=?", (r["id"],))
-    for img in json.loads(r["pages"] or "[]"):   # đề đã giao / đã vào kho vẫn dùng ảnh nên ảnh được giữ lại
+    for img in json.loads(r["pages"] or "[]") + [x for x in json.loads(r["qimgs"] or "[]") if x]:   # đề đã giao / đã vào kho vẫn dùng ảnh nên ảnh được giữ lại
         if valid_img_id(img):
             drop_image_if_unused(con, img)
     audit(con, u["id"], "photo_delete", f"{r['title']} (#{r['id']})")

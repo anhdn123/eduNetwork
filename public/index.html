@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png"><link rel="apple-touch-icon" href="icons/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Learning NA">
 <title>Learning with NA · Bảng tin</title>
-<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="theme.css">
+<script>!function(){try{var s=JSON.parse(localStorage.getItem('lb.ui')||'{}'),h=document.documentElement,t=s.theme;if(t==='system')t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';if(t!=='dark')t='light';h.setAttribute('data-theme',t);h.setAttribute('data-accent',/^(indigo|blue|teal|green|pink|orange)$/.test(s.accent)?s.accent:'indigo');h.setAttribute('data-fs',/^(sm|md|lg|xl)$/.test(s.fs)?s.fs:'lg');var m=document.querySelector('meta[name=theme-color]');if(m)m.setAttribute('content',t==='dark'?'#0f1222':'#ffffff')}catch(e){}}()</script><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="theme.css">
 </head>
 <body data-roles="admin,teacher,student,parent">
 <div class="topbar"></div>
@@ -42,7 +42,7 @@
 </main>
 
 <footer class="footer"><div class="footer-grid"><div><h4>Learning with NA</h4><p>Kết nối để học hỏi. Chia sẻ để phát triển.</p></div><div><h4>Khám phá</h4><a href="teachers.html">Giáo viên</a></div><div><h4>Privacy</h4><span class="privacy">Hồ sơ năng lực của học sinh là dữ liệu riêng tư, chỉ hiển thị theo quyền được cấp.</span></div></div><div class="footer-bottom">© 2026 Learning with NA</div></footer>
-<script src="api.js"></script><script src="festive.js" defer></script><script src="countdown.js" defer></script><script src="feed.js"></script>
+<script src="api.js"></script><script src="festive.js" defer></script><script src="countdown.js" defer></script><script src="appearance.js" defer></script><script src="feed.js"></script>
 <script>
 (async () => {
   const {$, $$, esc, api} = LB;
