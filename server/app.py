@@ -291,33 +291,65 @@ def r_profile(c):
     return {"ok": True}
 
 
-# ---------- đồng hồ đếm ngược đến kỳ thi (cài đặt chung của trang) ----------
-COUNTDOWN_KEY = "exam_countdown"
-COUNTDOWN_DEFAULT = {"date": "2027-06-01", "title": "Kỳ thi vào lớp 10", "show": True}
+# ---------- đồng hồ đếm ngược đến các kỳ thi (cài đặt chung của trang) ----------
+# Mỗi đồng hồ gắn với một khối: học sinh chỉ thấy đồng hồ của khối lớp mình, phụ huynh thấy theo khối của con;
+# giáo viên / quản trị thấy tất cả. Lưu từng đồng hồ ở site_settings key "countdown:<id>" (ts10 đọc cả key cũ "exam_countdown").
+COUNTDOWNS = [
+    {"id": "ts10", "date": "2027-06-01", "title": "Kỳ thi vào lớp 10", "grade": "9", "show": True},
+    {"id": "thpt", "date": "2027-06-11", "title": "Kỳ thi tốt nghiệp THPT quốc gia", "grade": "12", "show": True},
+]
+COUNTDOWN_LEGACY = {"ts10": "exam_countdown"}
 
 
-def countdown_get(con):
-    out = dict(COUNTDOWN_DEFAULT)
-    row = con.execute("SELECT value FROM site_settings WHERE key=?", (COUNTDOWN_KEY,)).fetchone()
-    if row:
-        try:
-            v = json.loads(row["value"])
-            if isinstance(v, dict):
-                out.update({k: v[k] for k in out if k in v})
-        except ValueError:
-            pass
+def countdown_list(con):
+    out = []
+    for base in COUNTDOWNS:
+        it = dict(base)
+        keys = [f"countdown:{it['id']}"] + ([COUNTDOWN_LEGACY[it["id"]]] if it["id"] in COUNTDOWN_LEGACY else [])
+        for k in keys:
+            row = con.execute("SELECT value FROM site_settings WHERE key=?", (k,)).fetchone()
+            if not row:
+                continue
+            try:
+                v = json.loads(row["value"])
+                if isinstance(v, dict):
+                    it.update({f: v[f] for f in ("date", "title", "show") if f in v})
+            except ValueError:
+                pass
+            break
+        out.append(it)
     return out
+
+
+def _grade_no(g) -> str:
+    m = re.search(r"\d+", str(g or ""))
+    return str(int(m.group())) if m else ""
+
+
+def viewer_grades(con, user):
+    """Khối lớp người xem quan tâm: None = xem tất cả (giáo viên, quản trị, hoặc chưa rõ khối)."""
+    if user["role"] == "student":
+        rows = con.execute("SELECT grade FROM classes WHERE id=?", (user["class_id"],)).fetchall() if user["class_id"] else []
+    elif user["role"] == "parent":
+        rows = con.execute("SELECT c.grade FROM parent_links p JOIN users u ON u.id=p.student_id JOIN classes c ON c.id=u.class_id WHERE p.parent_id=?", (user["id"],)).fetchall()
+    else:
+        return None
+    gs = {_grade_no(r["grade"]) for r in rows} - {""}
+    return gs or None
 
 
 @route("GET", "/api/site/countdown", "any")
 def r_countdown_get(c):
-    out = countdown_get(c.con)
-    out["can_edit"] = c.user["role"] == "admin"
-    return out
+    gs = viewer_grades(c.con, c.user)
+    items = [it for it in countdown_list(c.con) if gs is None or it["grade"] in gs]
+    return {"items": items, "can_edit": c.user["role"] == "admin"}
 
 
 @route("PUT", "/api/site/countdown", ("admin",))
 def r_countdown_put(c):
+    cid = c.body.get("id", "ts10")
+    if cid not in {x["id"] for x in COUNTDOWNS}:
+        raise ApiError(400, "Không có đồng hồ đếm ngược này")
     ds = c.body.get("date")
     if not isinstance(ds, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ds):
         raise ApiError(400, "Ngày thi phải có dạng YYYY-MM-DD")
@@ -333,10 +365,10 @@ def r_countdown_put(c):
         raise ApiError(400, "Trường “show” phải là true hoặc false")
     val = {"date": ds, "title": title, "show": show}
     c.con.execute("INSERT INTO site_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
-                  (COUNTDOWN_KEY, json.dumps(val, ensure_ascii=False), db.now()))
-    audit(c.con, c.user["id"], "countdown_set", f"{ds} | {title} | {'hiện' if show else 'ẩn'}")
-    val["can_edit"] = True
-    return val
+                  (f"countdown:{cid}", json.dumps(val, ensure_ascii=False), db.now()))
+    audit(c.con, c.user["id"], "countdown_set", f"{cid} | {ds} | {title} | {'hiện' if show else 'ẩn'}")
+    item = next(x for x in countdown_list(c.con) if x["id"] == cid)
+    return {"item": item, "can_edit": True}
 
 
 # ---------- quản lý tài khoản ----------

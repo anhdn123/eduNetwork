@@ -3133,34 +3133,43 @@ class ApiTest(unittest.TestCase):
         self.assertTrue({"ref_pin", "ref_suggest", "ref_review", "ref_delete"} <= acts)
 
     def test_zz_countdown(self):
-        """Đồng hồ đếm ngược kỳ thi: mặc định, ai đăng nhập cũng xem được, chỉ admin sửa, kiểm tra dữ liệu vào."""
+        """Đồng hồ đếm ngược: thi vào 10 (khối 9) và tốt nghiệp THPT (khối 12); học sinh / phụ huynh thấy theo khối, chỉ admin sửa."""
         admin, lan = self.C(), self.C()
         admin.post("/api/login", {"username": "admin", "password": ADMIN_PW})
         lan.post("/api/login", {"username": "lan", "password": LAN_PW})
-        cid = lan.post("/api/classes", {"name": "CD", "grade": "9"})[1]["id"]
+        cid = lan.post("/api/classes", {"name": "CD9", "grade": "9"})[1]["id"]
         acc = lan.post("/api/students/bulk", {"class_id": cid, "rows": ["Đếm Ngược"]})[1]["accounts"][0]
-        hs = self.C()
+        c12 = lan.post("/api/classes", {"name": "CD12", "grade": "12"})[1]["id"]
+        acc12 = lan.post("/api/students/bulk", {"class_id": c12, "rows": ["Lớp Mười Hai"]})[1]["accounts"][0]
+        hs, hs12 = self.C(), self.C()
         hs.post("/api/login", {"username": acc["username"], "password": acc["password"]})
+        hs12.post("/api/login", {"username": acc12["username"], "password": acc12["password"]})
         self.assertEqual(self.C().get("/api/site/countdown")[0], 401)
+        ids = lambda cl: [x["id"] for x in cl.get("/api/site/countdown")[1]["items"]]
         st, r = hs.get("/api/site/countdown")
-        self.assertEqual((st, r), (200, {"date": "2027-06-01", "title": "Kỳ thi vào lớp 10", "show": True, "can_edit": False}))
+        self.assertEqual((st, r), (200, {"items": [{"id": "ts10", "date": "2027-06-01", "title": "Kỳ thi vào lớp 10", "grade": "9", "show": True}], "can_edit": False}))
+        self.assertEqual(hs12.get("/api/site/countdown")[1]["items"], [{"id": "thpt", "date": "2027-06-11", "title": "Kỳ thi tốt nghiệp THPT quốc gia", "grade": "12", "show": True}])
+        self.assertEqual(ids(lan), ["ts10", "thpt"])
         self.assertTrue(lan.get("/api/site/countdown")[1]["can_edit"] is False)
+        self.assertEqual(ids(admin), ["ts10", "thpt"])
         ok = {"date": "2027-06-02", "title": "Thi thử", "show": False}
         self.assertEqual(hs.call("PUT", "/api/site/countdown", ok)[0], 403)
         self.assertEqual(lan.call("PUT", "/api/site/countdown", ok)[0], 403)
         bad = [{**ok, "date": "2027-02-30"}, {**ok, "date": "01/06/2027"}, {**ok, "date": "2023-06-01"}, {**ok, "date": "2101-01-01"}, {**ok, "date": 5},
-               {**ok, "title": ""}, {**ok, "title": "x" * 81}, {**ok, "show": "yes"}, {"date": ok["date"], "title": "A"}]
+               {**ok, "title": ""}, {**ok, "title": "x" * 81}, {**ok, "show": "yes"}, {"date": ok["date"], "title": "A"}, {**ok, "id": "khac"}]
         self.assertEqual([admin.call("PUT", "/api/site/countdown", b)[0] for b in bad], [400] * len(bad))
-        self.assertEqual(hs.get("/api/site/countdown")[1]["date"], "2027-06-01")   # sửa lỗi không làm đổi dữ liệu
-        st, r = admin.call("PUT", "/api/site/countdown", ok)
-        self.assertEqual((st, r["date"], r["can_edit"]), (200, "2027-06-02", True))
-        self.assertEqual(hs.get("/api/site/countdown")[1], {**ok, "can_edit": False})
-        self.assertEqual(admin.get("/api/site/countdown")[1], {**ok, "can_edit": True})
+        self.assertEqual(hs.get("/api/site/countdown")[1]["items"][0]["date"], "2027-06-01")   # sửa lỗi không làm đổi dữ liệu
+        st, r = admin.call("PUT", "/api/site/countdown", ok)   # không có id → đồng hồ thi vào 10 (tương thích bản cũ)
+        self.assertEqual((st, r["item"]["date"], r["can_edit"]), (200, "2027-06-02", True))
+        self.assertEqual(hs.get("/api/site/countdown")[1]["items"], [{"id": "ts10", "grade": "9", **ok}])
+        st, r = admin.call("PUT", "/api/site/countdown", {"id": "thpt", "date": "2027-06-12", "title": "Thi tốt nghiệp THPT", "show": True})
+        self.assertEqual((st, r["item"]["id"], r["item"]["date"]), (200, "thpt", "2027-06-12"))
+        self.assertEqual(hs12.get("/api/site/countdown")[1]["items"][0]["date"], "2027-06-12")
+        self.assertEqual(hs.get("/api/site/countdown")[1]["items"][0]["date"], "2027-06-02")   # đồng hồ kia không đổi
         con = db.connect()
         n = con.execute("SELECT COUNT(*) FROM audit WHERE action='countdown_set'").fetchone()[0]
         con.close()
-        self.assertEqual(n, 1)
-
+        self.assertEqual(n, 2)
 
 if __name__ == "__main__":
     unittest.main()

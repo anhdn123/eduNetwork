@@ -1,4 +1,4 @@
-/* countdown.js — đồng hồ đếm ngược đến kỳ thi vào lớp 10. Vẽ vào #lb-countdown (nếu trang có).
+/* countdown.js — đồng hồ đếm ngược đến các kỳ thi (vào lớp 10, tốt nghiệp THPT…). Vẽ vào #lb-countdown (nếu trang có); mỗi kỳ thi một thẻ.
    Dữ liệu: GET /api/site/countdown · quản trị sửa qua PUT /api/site/countdown. Mốc: 00:00 ngày thi theo giờ Việt Nam (UTC+7). */
 (function () {
 'use strict';
@@ -21,6 +21,7 @@ function injectStyle() {
   if (document.getElementById('cd-style')) return;
   const st = document.createElement('style'); st.id = 'cd-style';
   st.textContent = `
+.cd-one+.cd-one .cd-card{margin-top:-2px}
 .cd-card{position:relative;overflow:hidden;margin:12px 0;padding:14px 16px 14px;border-radius:16px;color:#fff;
   background:radial-gradient(120% 140% at 85% -20%,#4a4cc4 0%,rgba(74,76,196,0) 55%),linear-gradient(135deg,#0f1241 0%,#1b1d6b 55%,#2a2b86 100%);
   box-shadow:0 8px 28px rgba(42,43,134,.25);box-sizing:border-box;max-width:100%}
@@ -70,72 +71,80 @@ function target(date) {
 }
 const fmtDate = d => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
 
-function start(host) {
-  injectStyle();
-  let cfg = null, timer = null;
-
+/* Một thẻ đếm ngược cho một kỳ thi (it = {id, date, title, grade, show}) */
+function card(host, it, admin, reload) {
+  let cfg = it, timer = null;
+  const sid = String(it.id).replace(/[^\w-]/g, '');
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
   function editModal() {
     const m = LB.modal(`<h2>✏️ Sửa đồng hồ đếm ngược</h2><div class="cd-form">
       <label class="cd-l" for="cd-in-date">NGÀY THI</label><input id="cd-in-date" type="date" min="2024-01-01" max="2100-12-31" value="${esc(cfg.date)}">
       <label class="cd-l" for="cd-in-title">TIÊU ĐỀ (tối đa 80 ký tự)</label><input id="cd-in-title" type="text" maxlength="80" value="${esc(cfg.title)}">
-      <label class="cd-sw"><input id="cd-in-show" type="checkbox" ${cfg.show ? 'checked' : ''}> Hiện đồng hồ cho mọi người</label>
+      <label class="cd-sw"><input id="cd-in-show" type="checkbox" ${cfg.show ? 'checked' : ''}> Hiện đồng hồ${cfg.grade ? ' cho học sinh khối ' + esc(cfg.grade) : ''}</label>
       <div class="cd-err" id="cd-err"></div>
       <div class="lb-row"><button class="btn btn-blue" id="cd-save" type="button">Lưu</button></div></div>`);
     const err = t => { m.b.querySelector('#cd-err').textContent = t; };
     m.b.querySelector('#cd-save').onclick = async () => {
-      const body = {date: m.b.querySelector('#cd-in-date').value, title: m.b.querySelector('#cd-in-title').value.trim(), show: m.b.querySelector('#cd-in-show').checked};
+      const body = {id: cfg.id, date: m.b.querySelector('#cd-in-date').value, title: m.b.querySelector('#cd-in-title').value.trim(), show: m.b.querySelector('#cd-in-show').checked};
       if (!body.date) return err('Hãy chọn ngày thi');
       if (!body.title) return err('Hãy nhập tiêu đề');
-      try { cfg = await req('PUT', body); m.close(); LB.toast('Đã lưu'); render(); }
+      try { const r = await req('PUT', body); cfg = r.item; m.close(); LB.toast('Đã lưu'); render(); }
       catch (e) { err(e.message); }
     };
   }
 
   function render() {
     stop();
-    const t = target(cfg.date), diff = t - Date.now(), admin = !!cfg.can_edit;
-    const offLine = txt => { host.innerHTML = admin ? `<div class="cd-off" id="cd-off">${txt}</div>` : ''; const b = host.querySelector('#cd-off button'); if (b) b.onclick = editModal; };
-    if (!cfg.show) return offLine('Đồng hồ đếm ngược đang tắt · <button type="button">Sửa</button>');
-    if (isNaN(t)) return offLine('Ngày thi chưa hợp lệ · <button type="button">Sửa</button>');
-    if (diff < -GRACE) return offLine('Kỳ thi đã qua · <button type="button">Đặt ngày thi mới</button>');
+    if (!host.isConnected) return;
+    const t = target(cfg.date), diff = t - Date.now();
+    const offLine = txt => { host.innerHTML = admin ? `<div class="cd-off" data-cd-off="${sid}">${esc(cfg.title)}: ${txt}</div>` : ''; const b = host.querySelector('.cd-off button'); if (b) b.onclick = editModal; };
+    if (!cfg.show) return offLine('đồng hồ đang tắt · <button type="button">Sửa</button>');
+    if (isNaN(t)) return offLine('ngày thi chưa hợp lệ · <button type="button">Sửa</button>');
+    if (diff < -GRACE) return offLine('kỳ thi đã qua · <button type="button">Đặt ngày thi mới</button>');
     const flakes = '<i class="cd-flake cd-f1">❄</i><i class="cd-flake cd-f2">❄</i><i class="cd-flake cd-f3">❄</i><i class="cd-flake cd-f4">❄</i><i class="cd-flake cd-f5">❄</i>';
-    const editBtn = admin ? '<button type="button" class="cd-edit" id="cd-edit" title="Sửa đồng hồ" aria-label="Sửa đồng hồ">✏️</button>' : '';
+    const editBtn = admin ? `<button type="button" class="cd-edit" data-cd-edit="${sid}" title="Sửa đồng hồ" aria-label="Sửa đồng hồ">✏️</button>` : '';
+    const sub = cfg.grade ? ` · dành cho khối ${esc(cfg.grade)}` : '';
     if (diff <= 0) {
-      host.innerHTML = `<section class="cd-card cd-wish" aria-label="Đếm ngược">${flakes}<div class="cd-head"><div class="cd-title">${esc(cfg.title)} · ${fmtDate(cfg.date)}</div>${editBtn}</div><div class="cd-big">Chúc các em thi thật tốt! 🍀</div></section>`;
-      const e = host.querySelector('#cd-edit'); if (e) e.onclick = editModal;
+      host.innerHTML = `<section class="cd-card cd-wish" data-cd="${sid}" aria-label="Đếm ngược">${flakes}<div class="cd-head"><div class="cd-title">${esc(cfg.title)} · ${fmtDate(cfg.date)}</div>${editBtn}</div><div class="cd-big">Chúc các em thi thật tốt! 🍀</div></section>`;
+      const e = host.querySelector('.cd-edit'); if (e) e.onclick = editModal;
       return;
     }
     const days0 = Math.floor(diff / DAY), soon = days0 <= 30;
-    host.innerHTML = `<section class="cd-card${soon ? ' cd-soon' : ''}" aria-label="Đếm ngược">${flakes}
-      <div class="cd-head"><div><h3 class="cd-title">⏳ Đếm ngược đến ${esc(cfg.title)}</h3><div class="cd-date">${fmtDate(cfg.date)}</div></div>${editBtn}</div>
+    host.innerHTML = `<section class="cd-card${soon ? ' cd-soon' : ''}" data-cd="${sid}" aria-label="Đếm ngược">${flakes}
+      <div class="cd-head"><div><h3 class="cd-title">⏳ Đếm ngược đến ${esc(cfg.title)}</h3><div class="cd-date">${fmtDate(cfg.date)}${sub}</div></div>${editBtn}</div>
       <div class="cd-grid" role="timer">
-        <div class="cd-box"><span class="cd-num" id="cd-d">0</span><span class="cd-lab">Ngày</span></div>
-        <div class="cd-box"><span class="cd-num" id="cd-h">00</span><span class="cd-lab">Giờ</span></div>
-        <div class="cd-box"><span class="cd-num" id="cd-m">00</span><span class="cd-lab">Phút</span></div>
-        <div class="cd-box"><span class="cd-num" id="cd-s">00</span><span class="cd-lab">Giây</span></div>
-      </div><p class="cd-msg" id="cd-msg"></p></section>`;
-    const e = host.querySelector('#cd-edit'); if (e) e.onclick = editModal;
-    const q = id => host.querySelector(id);
+        <div class="cd-box"><span class="cd-num" data-u="d">0</span><span class="cd-lab">Ngày</span></div>
+        <div class="cd-box"><span class="cd-num" data-u="h">00</span><span class="cd-lab">Giờ</span></div>
+        <div class="cd-box"><span class="cd-num" data-u="m">00</span><span class="cd-lab">Phút</span></div>
+        <div class="cd-box"><span class="cd-num" data-u="s">00</span><span class="cd-lab">Giây</span></div>
+      </div><p class="cd-msg"></p></section>`;
+    const e = host.querySelector('.cd-edit'); if (e) e.onclick = editModal;
+    const q = u => host.querySelector(`[data-u="${u}"]`);
     const tick = () => {
+      if (!host.isConnected) { stop(); return; }
       const d = t - Date.now();
       if (d <= 0) { render(); return; }   // vừa tới mốc: vẽ lại sang trạng thái “chúc thi tốt”
       const s = Math.floor(d / 1000), days = Math.floor(s / 86400);
-      q('#cd-d').textContent = days; q('#cd-h').textContent = pad(Math.floor(s % 86400 / 3600));
-      q('#cd-m').textContent = pad(Math.floor(s % 3600 / 60)); q('#cd-s').textContent = pad(s % 60);
-      q('#cd-msg').textContent = days <= 0 ? 'Chỉ còn hôm nay thôi — cố lên các em!' : MSGS[days % MSGS.length];
+      q('d').textContent = days; q('h').textContent = pad(Math.floor(s % 86400 / 3600));
+      q('m').textContent = pad(Math.floor(s % 3600 / 60)); q('s').textContent = pad(s % 60);
+      host.querySelector('.cd-msg').textContent = days <= 0 ? 'Chỉ còn hôm nay thôi — cố lên các em!' : MSGS[(days + sid.length) % MSGS.length];
     };
     tick();
     if (!document.hidden) timer = setInterval(tick, 1000);
   }
 
-  document.addEventListener('visibilitychange', () => {
-    if (!cfg) return;
-    if (document.hidden) stop(); else render();   // hiện lại tab: cập nhật ngay rồi chạy tiếp
-  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else render(); });   // hiện lại tab: cập nhật ngay rồi chạy tiếp
+  render();
+}
 
-  req('GET').then(d => { cfg = d; render(); }).catch(() => { host.innerHTML = ''; });
+function start(host) {
+  injectStyle();
+  req('GET').then(d => {
+    const items = (d && d.items) || [];
+    host.innerHTML = items.map(it => `<div class="cd-one" data-cd-host="${esc(it.id)}"></div>`).join('');
+    items.forEach((it, i) => card(host.children[i], it, !!d.can_edit));
+  }).catch(() => { host.innerHTML = ''; });
 }
 
 function boot() {
