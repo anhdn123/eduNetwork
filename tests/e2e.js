@@ -221,8 +221,12 @@ process.on('exit', cleanup);
     await click('[data-bk=ai-solve]');
     await waitFor("document.querySelectorAll('.bk-row .pill.warn').length>=3", 25, 'AI giải xong và gắn nhãn 🤖');
     check('AI giải 3 câu (TN, Đ/S, TLN) và gắn nhãn 🤖 chưa xác nhận', true, await ev("[...document.querySelectorAll('.bk-row .pill.warn')].map(e => e.textContent.trim()).join(' | ')"));
-    await click('[data-bk=save]'); await sleep(1500);
-    let ab = (await api('get', '/api/bank')).questions, aq = id => ab.find(q => q.id === id);
+    await click('[data-bk=save]');
+    let ab = [], aq = id => ab.find(q => q.id === id) || {};
+    for (let i = 0; i < 40; i++) {   // chờ lưu xong thay vì ngủ cố định (máy chậm từng làm bước này chập chờn)
+      await sleep(250); ab = (await api('get', '/api/bank')).questions;
+      if (aq('ai1').ans != null && aq('ai2').ans != null && aq('ai3').ans != null) break;
+    }
     check('đáp án AI đã lưu đúng định dạng (B → 1 · ĐSSĐ → [0,1,1,0] · 3.5 → 3,5) kèm mức tin cậy', aq('ai1').ans === 1 && JSON.stringify(aq('ai2').ans) === '[0,1,1,0]' && aq('ai3').ans === '3,5' && aq('ai1').aiAns.c === 'high' && aq('ai3').aiAns.c === 'low', JSON.stringify([aq('ai1').ans, aq('ai2').ans, aq('ai3').ans]));
     await ev("(() => { const s = document.getElementById('bk-f'); s.value = 'ai'; s.dispatchEvent(new Event('change', {bubbles: true})); })()"); await sleep(300);
     check('lọc “Đáp án AI chưa xác nhận” chỉ còn các câu do AI giải', (await ev("document.querySelectorAll('.bk-row').length")) >= 3);
