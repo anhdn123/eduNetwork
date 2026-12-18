@@ -27,7 +27,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from . import ai, backup, db, grading, security, webfetch
+from . import ai, backup, crawl, db, grading, security, webfetch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUBLIC = os.path.join(ROOT, "public")
@@ -58,6 +58,8 @@ TEACHER_ROLES = ("admin", "teacher")
 limiter = security.RateLimiter()
 photo_limiter = security.RateLimiter(limit=60, window=600, lock=300)   # học sinh tải ảnh đề: tối đa 60 ảnh / 10 phút
 web_limiter = security.RateLimiter(limit=40, window=600, lock=300)   # lấy đề từ web: tối đa 40 trang / 10 phút mỗi giáo viên
+crawl_scan_limiter = security.RateLimiter(limit=6, window=600, lock=600)    # cào đề: tối đa 6 lượt quét / 10 phút mỗi người
+crawl_file_limiter = security.RateLimiter(limit=60, window=600, lock=600)   # tải file đề: tối đa 60 file / 10 phút mỗi người
 
 
 class ApiError(Exception):
@@ -4133,6 +4135,221 @@ def r_web_fetch(c):
     if len(res["text"]) < 40:
         raise ApiError(400, "Trang không có nội dung chữ đọc được (có thể trang tải nội dung bằng JavaScript hoặc yêu cầu đăng nhập)")
     return {**res, "url": final, "text": res["text"][:400_000]}
+
+
+# ---------- Cào đề: quét trang nguồn → đề vào hàng chờ duyệt → giáo viên chấp nhận vào Kho đề ----------
+CRAWL_FIELDS = "id, subject, grade, cat, title, page_url, file_url, kind, status, exam_key, n_questions, n_noans, lib_id, error, created_at, updated_at"
+
+
+def crawl_item_dict(r):
+    d = {k: r[k] for k in r.keys() if k in CRAWL_FIELDS.replace(" ", "").split(",")}
+    d["cat_name"] = crawl.cat_name(r["cat"])
+    return d
+
+
+def crawl_get_item(con, user, iid):
+    r = con.execute("SELECT * FROM crawl_items WHERE id=? AND owner_id=?", (iid, user["id"])).fetchone()
+    if not r:
+        raise ApiError(404, "Không tìm thấy đề đã cào")
+    return r
+
+
+def crawl_source_url(url):
+    if not isinstance(url, str) or not url.strip() or len(url.strip()) > 500:
+        raise ApiError(400, "Link trang nguồn không hợp lệ (tối đa 500 ký tự)")
+    url = url.strip()
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+        raise ApiError(400, "Chỉ nhận link bắt đầu bằng http:// hoặc https://")
+    try:
+        port = u.port
+    except ValueError:
+        raise ApiError(400, "Link không hợp lệ")
+    if port not in (None, 80, 443):
+        raise ApiError(400, "Chỉ nhận link ở cổng chuẩn")
+    if not ref_public_host(u.hostname):
+        raise ApiError(400, "Không nhận link tới máy trong mạng nội bộ")
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, u.query, ""))
+
+
+def crawl_args(body):
+    subject = need_str(body, "subject", 40)
+    grade = str(body.get("grade") or "").strip()
+    if grade not in ("6", "7", "8", "9", "10", "11", "12"):
+        raise ApiError(400, "Khối phải từ 6 đến 12")
+    cat = need_str(body, "cat", 20)
+    if not crawl.cat_ok(cat, grade):
+        raise ApiError(400, "Danh mục không áp dụng cho khối này")
+    return subject, grade, cat
+
+
+@route("GET", "/api/crawl/meta", TEACHER_ROLES)
+def r_crawl_meta(c):
+    subject, grade = str(c.query.get("subject") or "").strip(), str(c.query.get("grade") or "").strip()
+    where, args = [], []
+    for col, v in (("subject", subject), ("grade", grade)):
+        if v:
+            where.append(f"{col}=?")
+            args.append(v)
+    rows = c.con.execute(f"SELECT id, subject, grade, cat, url FROM crawl_sources{' WHERE ' + ' AND '.join(where) if where else ''} ORDER BY id", args).fetchall()
+    return {"cats": crawl.CATS, "subjects": crawl.SUBJECTS, "sources": [dict(r) for r in rows], "can_manage": c.user["role"] == "admin"}
+
+
+@route("POST", "/api/crawl/sources", ("admin",))
+def r_crawl_source_add(c):
+    subject, grade, cat = crawl_args(c.body)
+    url = crawl_source_url(c.body.get("url"))
+    if c.con.execute("SELECT 1 FROM crawl_sources WHERE subject=? AND grade=? AND cat=? AND url=?", (subject, grade, cat, url)).fetchone():
+        raise ApiError(409, "Trang nguồn này đã có")
+    cur = c.con.execute("INSERT INTO crawl_sources(subject,grade,cat,url,created_by,created_at) VALUES(?,?,?,?,?,?)", (subject, grade, cat, url, c.user["id"], db.now()))
+    audit(c.con, c.user["id"], "crawl.source.add", f"{subject} {grade} {cat} {url}")
+    return {"id": cur.lastrowid}
+
+
+@route("DELETE", r"/api/crawl/sources/(\d+)", ("admin",))
+def r_crawl_source_del(c):
+    r = c.con.execute("SELECT * FROM crawl_sources WHERE id=?", (int(c.p[0]),)).fetchone()
+    if not r:
+        raise ApiError(404, "Không tìm thấy trang nguồn")
+    c.con.execute("DELETE FROM crawl_sources WHERE id=?", (r["id"],))
+    audit(c.con, c.user["id"], "crawl.source.del", f"{r['subject']} {r['grade']} {r['cat']} {r['url']}")
+    return {"ok": True}
+
+
+@route("POST", "/api/crawl/scan", TEACHER_ROLES)
+def r_crawl_scan(c):
+    subject, grade, cat = crawl_args(c.body)
+    limit = need_int(c.body, "limit", 1, 10, 5)
+    srcs = c.con.execute("SELECT * FROM crawl_sources WHERE subject=? AND grade=? AND cat=? ORDER BY id", (subject, grade, cat)).fetchall()
+    if not srcs:
+        raise ApiError(400, "Chưa có trang nguồn cho danh mục này — quản trị viên thêm ở mục Nguồn")
+    key = f"crawl-scan:{c.user['id']}"
+    wait = crawl_scan_limiter.blocked(key)
+    if wait:
+        raise ApiError(429, f"Bạn cào đề quá nhiều lần trong thời gian ngắn — thử lại sau {wait} giây")
+    crawl_scan_limiter.fail(key)
+    c.con.commit()
+    ids, pages, notes, more = crawl.scan(c.con, c.user["id"], srcs, subject, grade, cat, limit, db.now())
+    rows = c.con.execute(f"SELECT {CRAWL_FIELDS} FROM crawl_items WHERE owner_id=? AND id IN ({','.join('?' * len(ids)) or 'NULL'}) ORDER BY id", [c.user["id"], *ids]).fetchall()
+    audit(c.con, c.user["id"], "crawl.scan", f"{subject} {grade} {cat}: {len(ids)} đề mới")
+    return {"items": [crawl_item_dict(r) for r in rows], "new": len(ids), "scanned_pages": pages, "notes": notes, "more": more}
+
+
+@route("POST", "/api/crawl/add", TEACHER_ROLES)
+def r_crawl_add(c):
+    """Giáo viên tự dán link bài đề (hoặc link file PDF/Word/Google Drive): mỗi dòng một link, tối đa 10."""
+    subject, grade, cat = crawl_args(c.body)
+    urls = c.body.get("urls")
+    if not isinstance(urls, list) or not urls or len(urls) > 10:
+        raise ApiError(400, "Hãy dán từ 1 đến 10 link")
+    clean = []
+    for u in urls:
+        v = crawl_source_url(u)
+        if v not in clean:
+            clean.append(v)
+    key = f"crawl-scan:{c.user['id']}"
+    wait = crawl_scan_limiter.blocked(key)
+    if wait:
+        raise ApiError(429, f"Bạn cào quá nhiều lần trong thời gian ngắn — thử lại sau {wait} giây")
+    crawl_scan_limiter.fail(key)
+    c.con.commit()
+    ids, notes = crawl.add_links(c.con, c.user["id"], subject, grade, cat, clean, db.now())
+    rows = c.con.execute(f"SELECT {CRAWL_FIELDS} FROM crawl_items WHERE owner_id=? AND id IN ({','.join('?' * len(ids)) or 'NULL'}) ORDER BY id", [c.user["id"], *ids]).fetchall()
+    audit(c.con, c.user["id"], "crawl.add", f"{subject} {grade} {cat}: {len(ids)} đề từ {len(clean)} link")
+    return {"items": [crawl_item_dict(r) for r in rows], "new": len(ids), "notes": notes}
+
+
+@route("GET", "/api/crawl/items", TEACHER_ROLES)
+def r_crawl_items(c):
+    status = str(c.query.get("status") or "").strip()
+    where, args = ["owner_id=?"], [c.user["id"]]
+    if status:
+        where.append("status=?")
+        args.append(status)
+    rows = c.con.execute(f"SELECT {CRAWL_FIELDS} FROM crawl_items WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT 300", args).fetchall()
+    return {"items": [crawl_item_dict(r) for r in rows]}
+
+
+def crawl_file_name(title, ext):
+    base = re.sub(r"[\\/:*?\"<>|\s]+", " ", title or "de").strip()[:80] or "de"
+    return urllib.parse.quote(base + ext)
+
+
+@route("GET", r"/api/crawl/items/(\d+)/file", TEACHER_ROLES)
+def r_crawl_item_file(c):
+    it = crawl_get_item(c.con, c.user, int(c.p[0]))
+    if it["status"] == "manual":
+        raise ApiError(400, crawl.MANUAL_MSG)
+    if it["status"] not in ("found", "failed"):
+        raise ApiError(400, "Đề này đã được xử lý — xóa dòng rồi cào lại nếu muốn tải lại")
+    key = f"crawl-file:{c.user['id']}"
+    wait = crawl_file_limiter.blocked(key)
+    if wait:
+        raise ApiError(429, f"Bạn tải quá nhiều file trong thời gian ngắn — thử lại sau {wait} giây")
+    crawl_file_limiter.fail(key)
+    c.con.commit()
+    try:
+        kind, data, ext = crawl.download(it["kind"], it["file_url"], it["page_url"])
+    except webfetch.FetchError as e:
+        msg = str(e)[:300]
+        c.con.execute("UPDATE crawl_items SET status='failed', error=?, updated_at=? WHERE id=?", (msg, db.now(), it["id"]))
+        c.con.commit()
+        raise ApiError(400, msg)
+    h = hashlib.sha256(data).hexdigest()
+    dup = c.con.execute("SELECT id FROM crawl_items WHERE owner_id=? AND id<>? AND file_hash=? AND status IN ('imported','accepted') ORDER BY id LIMIT 1",
+                        (c.user["id"], it["id"], h)).fetchone()
+    if dup:
+        msg = f"Trùng đề đã có (#{dup['id']})"
+        c.con.execute("UPDATE crawl_items SET status='rejected', error=?, file_hash=?, updated_at=? WHERE id=?", (msg, h, db.now(), it["id"]))
+        c.con.commit()
+        raise ApiError(409, msg)
+    c.con.execute("UPDATE crawl_items SET file_hash=?, error='', updated_at=? WHERE id=?", (h, db.now(), it["id"]))
+    ctype = "application/pdf" if kind == "pdf" else "text/plain; charset=utf-8"
+    return Raw(200, {"Content-Type": ctype, "X-File-Name": crawl_file_name(it["title"], ext), "Cache-Control": "no-store",
+                     "Access-Control-Expose-Headers": "X-File-Name"}, data)
+
+
+@route("PATCH", r"/api/crawl/items/(\d+)", TEACHER_ROLES)
+def r_crawl_item_patch(c):
+    it = crawl_get_item(c.con, c.user, int(c.p[0]))
+    st, cur = need_str(c.body, "status", 20), it["status"]
+    ts = db.now()
+    if st == "imported":
+        if cur not in ("found", "failed", "manual"):
+            raise ApiError(400, "Chỉ đề chưa nhập hoặc bị lỗi mới chuyển sang đã nhập được")
+        key = need_str(c.body, "exam_key", 80)
+        nq, nn = need_int(c.body, "n_questions", 0, 100000), need_int(c.body, "n_noans", 0, 100000, 0)
+        c.con.execute("UPDATE crawl_items SET status='imported', exam_key=?, n_questions=?, n_noans=?, error='', updated_at=? WHERE id=?", (key, nq, nn, ts, it["id"]))
+    elif st == "failed":
+        if cur not in ("found", "imported", "failed"):
+            raise ApiError(400, "Không đặt được trạng thái lỗi cho đề ở trạng thái này")
+        c.con.execute("UPDATE crawl_items SET status='failed', error=?, updated_at=? WHERE id=?", (need_str(c.body, "error", 300), ts, it["id"]))
+    elif st == "rejected":
+        if cur == "accepted":
+            raise ApiError(400, "Đề đã vào Kho đề — hãy xóa ở Kho đề nếu không dùng nữa")
+        c.con.execute("UPDATE crawl_items SET status='rejected', updated_at=? WHERE id=?", (ts, it["id"]))
+    elif st == "accepted":
+        if cur != "imported":
+            raise ApiError(400, "Chỉ đề đã nhập mới chấp nhận được")
+        lid = need_int(c.body, "lib_id", 1)
+        if not c.con.execute("SELECT 1 FROM library WHERE id=? AND owner_id=?", (lid, c.user["id"])).fetchone():
+            raise ApiError(404, "Không tìm thấy đề trong kho")
+        c.con.execute("UPDATE crawl_items SET status='accepted', lib_id=?, updated_at=? WHERE id=?", (lid, ts, it["id"]))
+    elif st == "found":
+        if cur != "failed":
+            raise ApiError(400, "Chỉ đề bị lỗi mới thử lại được")
+        c.con.execute("UPDATE crawl_items SET status='found', error='', updated_at=? WHERE id=?", (ts, it["id"]))
+    else:
+        raise ApiError(400, "Trạng thái không hợp lệ")
+    audit(c.con, c.user["id"], "crawl.item", f"#{it['id']} {cur}→{st}")
+    return crawl_item_dict(c.con.execute("SELECT * FROM crawl_items WHERE id=?", (it["id"],)).fetchone())
+
+
+@route("DELETE", r"/api/crawl/items/(\d+)", TEACHER_ROLES)
+def r_crawl_item_del(c):
+    it = crawl_get_item(c.con, c.user, int(c.p[0]))
+    c.con.execute("DELETE FROM crawl_items WHERE id=?", (it["id"],))
+    return {"ok": True}
 
 
 # ---------- Tài liệu tham khảo: kho link giáo viên ghim / học sinh đề xuất (máy chủ chỉ lưu link, không tải link, không gọi ra ngoài) ----------

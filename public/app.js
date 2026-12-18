@@ -1569,7 +1569,8 @@ async function detectUnderlined(ext, qs, kExt, kOff, dbg) {
   return n;
 }
 
-async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, multiTopic) {
+async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, multiTopic, runOpt) {
+  const quiet = !!(runOpt && runOpt.quiet), results = [];   // quiet: gọi từ trang khác (Cào đề) — không hiện nút sau import, tự đóng khung log
   const m = modal(`<h2>⬆ Đang import đề mới</h2><div class="lb-prog"><span id="ip" style="width:0%"></span></div><div id="il" class="crawl-console" style="display:block;max-height:240px;overflow:auto"></div><div id="idone"></div>`, 1);
   const b = m.b, logBox = $('#il', b), bar = $('#ip', b);
   const log = (t, c = '') => { const d = document.createElement('div'); if (c) d.className = c; d.textContent = t; logBox.append(d); logBox.scrollTop = logBox.scrollHeight; };
@@ -1579,7 +1580,8 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
   const aiTot = {ok: 0, fail: 0};
   const batchId = 'i' + Date.now().toString(36), batchAt = Math.floor(Date.now() / 1000);   // mã lần import: để chỉ xử lý riêng các câu của lần này
   for (let fi = 0; fi < exams.length; fi++) {
-    const f = exams[fi], seg = v => { bar.style.width = ((fi + v * 0.6) / exams.length * 100) + '%'; };
+    const f = exams[fi], R = {name: f.name, ok: false, examIds: [], n: 0, noAns: 0, error: ''}, seg = v => { bar.style.width = ((fi + v * 0.6) / exams.length * 100) + '%'; };
+    results.push(R);
     try {
       log(`[${fi + 1}/${exams.length}] Đang đọc đề ${f.name}...`);
       const rd = await smartRead(f, log, seg); let text = rd.text, ext = rd.ext, kExt = null, kOff;
@@ -1591,11 +1593,11 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
         text += '\nĐÁP ÁN\n' + kr.text; kExt = kr.ext || null; if (kr.ext && kr.ext.ocrPages) ocrN += kr.ext.ocrPages;
       }
       else if (keys.length && !kf) log('⚠ Có nhiều file đề nhưng số file đáp án không khớp — bỏ qua file đáp án riêng, chỉ đọc đáp án nằm trong file đề.', 'warn');
-      if (text.replace(/\s/g, '').length < 40) { log('✗ Không đọc được chữ trong file này (ảnh quá mờ hoặc file rỗng).', 'err'); continue; }
+      if (text.replace(/\s/g, '').length < 40) { log('✗ Không đọc được chữ trong file này (ảnh quá mờ hoặc file rỗng).', 'err'); R.error = 'Không đọc được chữ trong file'; continue; }
       PARSE_DEFAULT = labels.subject === 'Ngữ văn' ? 'essay' : 'short';
       PARSE_MULTI = !!examOpt; PARSE_TOPICS = !!multiTopic && !examOpt;
       let res; try { res = parseQuestionBank(text, f.name, !!((ext || kExt) && withImg)); } finally { PARSE_MULTI = false; PARSE_TOPICS = false; }
-      if (!res.questions.length) { log('✗ Không nhận diện được câu hỏi nào (cần dạng "Câu 1. ... A. ... B. ..." hoặc có nhãn Câu/Bài).', 'err'); continue; }
+      if (!res.questions.length) { log('✗ Không nhận diện được câu hỏi nào (cần dạng "Câu 1. ... A. ... B. ..." hoặc có nhãn Câu/Bài).', 'err'); R.error = 'Không nhận diện được câu hỏi nào'; continue; }
       const topicOf = buildTopicIndex(labels, batchId);
       res.questions.forEach(q => { const tp = q._tp; delete q._tp; Object.assign(q, labels); if (tp) q.topic = tp; q.batch = batchId; q.at = batchAt; if (!q.topic) q.topic = topicOf(q) || guessTopic(labels.subject, labels.grade, q); });
       if (multiTopic && !examOpt) {   // một file chứa nhiều chuyên đề: mỗi tiêu đề (§n …, CHUYÊN ĐỀ n: …) mở một chuyên đề, cùng tên thì gộp
@@ -1645,6 +1647,7 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
       const n = addToBank(res.questions), d = res.questions.length - n, kept = new Set((S.bank || []).map(x => x.id));
       if (SOL_MERGED) log(`   📘 Bổ sung lời giải cho ${SOL_MERGED} câu đã có sẵn trong ngân hàng.`, 'ok');
       dropImgs(res.questions.filter(q => !kept.has(q.id)));
+      R.n = n; R.examIds = [...new Set(res.questions.filter(q => kept.has(q.id) && q.examId).map(q => q.examId))];
       added += n; noAns += res.questions.filter(q => !hasAns(q)).length; imgs += nImg; sols += res.questions.filter(q => kept.has(q.id) && hasSol(q)).length; merged += SOL_MERGED;
       await flushBank();   // lưu ngay file này vào cơ sở dữ liệu, không chờ các file sau
       log(`💾 Đã lưu ${n} câu của file ${f.name} vào cơ sở dữ liệu.`, 'ok');
@@ -1659,10 +1662,12 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
           await flushBank();
         }
       }
+      R.noAns = res.questions.filter(q => kept.has(q.id) && !hasAns(q)).length; R.ok = true;
       log(`✓ ${f.name}: ${res.stats.total} câu — ${res.stats.mcq} trắc nghiệm · ${res.stats.tf} đúng/sai · ${res.stats.short} trả lời ngắn · ${res.stats.essay} tự luận; thêm mới ${n}${d ? `, bỏ ${d} câu trùng` : ''}${nImg ? `, đã cắt ảnh ${nImg} câu` : ''}`, 'ok');
-    } catch (e) { log('✗ Lỗi: ' + (e && e.message || e), 'err'); }
+    } catch (e) { log('✗ Lỗi: ' + (e && e.message || e), 'err'); R.ok = false; R.error = (e && e.message) || String(e); }
   }
   bar.style.width = '100%'; onChange && onChange();
+  if (quiet) { m.close(); return results; }
   $('#idone', b).innerHTML = `<p style="margin:10px 0 6px"><b>Đã thêm ${added} câu vào ngân hàng</b> (Khối ${esc(labels.grade)} · ${esc(labels.subject)}; tổng ${(S.bank || []).length} câu${imgs ? `, ${imgs} câu có ảnh cắt từ file` : ''}).</p>`
     + (merged ? `<div class="lb-note">📘 Đã <b>bổ sung lời giải chi tiết cho ${merged} câu đã có sẵn</b> trong ngân hàng (các câu này không bị thêm trùng).</div>` : '')
     + (added ? `<div class="lb-note">📘 <b>${sols}/${added}</b> câu có lời giải chi tiết đi kèm. ${sols < added ? 'Câu chưa có lời giải: thêm file lời giải (tên có chữ “lời giải” / “đáp án”) khi import, hoặc gõ lời giải trong “Xử lý câu vừa import” → 📘 Lời giải.' : 'Học sinh sẽ xem được lời giải này khi xem lại bài.'}</div>` : '')
@@ -1672,6 +1677,7 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
     + `<div class="lb-row"><button class="btn btn-blue" id="ib-mg">🗂 Xử lý ${added} câu vừa import</button><a class="btn btn-outline" href="manage.html#practice">🎯 Mở cho học sinh luyện tập</a><button class="btn btn-outline" id="ib-cl">Đóng</button></div>`;
   $('#ib-cl', b).onclick = m.close;
   $('#ib-mg', b).onclick = () => { m.close(); openBankManager(onChange, added ? {batch: batchId} : undefined); };
+  return results;
 }
 function openSmartImport(onChange, opt = {}) {
   const sub = ($('#cfg-subject') || {}).value || 'Toán', gr = ($('#cfg-grade') || {}).value || '9';
@@ -3627,6 +3633,48 @@ window.LBPhoto = LBPhoto;
 window.LBX = {srcLink, printExam, printExams, openScan, downloadExam, examHTML, qBody, ansText, esc, isTfg, imgq, runExam, reviewHTML, solBody,
   varPickerHTML, bindVarPicker, balancedPick};
 window.LBLib = {form: libForm, toLocal: libLocal};
+
+/* ---------- Xuất API import cho trang khác (tab “Cào đề” ở manage.html) ---------- */
+const examPartRank = q => ORD.indexOf(q.t);
+window.LBImport = {
+  ready: async () => { if (!BANK_READY) await loadBank(); },
+  // files: File[]; meta: {subject, grade, topic, cat, names: {tênFile: tênĐề}}; opt: {ai}. Trả về mảng theo file {name, ok, examIds, n, noAns, error}
+  async run(files, meta, opt = {}) {
+    if (!BANK_READY) await loadBank();
+    const cat = String(meta.cat || '').trim(), names = meta.names || {};
+    const labels = {subject: meta.subject || 'Toán', grade: String(meta.grade || ''), topic: String(meta.topic || '').trim()};
+    const used = new Set((S.bank || []).filter(q => q.examId && q.examCat === cat && q.subject === labels.subject && q.grade === labels.grade).map(q => q.examNo));
+    const byName = new Map();
+    files.forEach(f => { let no = 1; while (used.has(no)) no++; used.add(no); byName.set(f.name, {no, name: String(names[f.name] || f.name.replace(/\.[^.]+$/, '')).slice(0, 60)}); });
+    PARSE_PAIRED = 'auto';
+    const res = await importSmart(files, labels, true, null, {cat, byName}, !!opt.ai, false, {quiet: true});
+    await flushBank();
+    return res;
+  },
+  // Các câu của một đề trong ngân hàng, đã xếp theo phần (I TN, II Đ/S, III TLN, IV tự luận) rồi số câu
+  examQuestions: examId => (S.bank || []).filter(q => q.examId === examId).sort((a, b) => examPartRank(a) - examPartRank(b) || (a.examIdx || 0) - (b.examIdx || 0)),
+  examStats: examId => { const qs = (S.bank || []).filter(q => q.examId === examId); return {n: qs.length, noAns: qs.filter(q => !hasAns(q)).length, ai: qs.filter(q => q.aiAns).length}; },
+  // Dựng danh sách mã đề (một mã đề = một đề) để đưa vào Kho đề
+  examVariations: examId => buildExamVariations({examIds: [examId]}),
+  async dropExam(examId) {
+    const qs = (S.bank || []).filter(q => q.examId === examId);
+    if (!qs.length) return 0;
+    dropImgs(qs); S.bank = S.bank.filter(q => q.examId !== examId);
+    await flushBank();
+    return qs.length;
+  },
+  // Nhờ AI giải các câu thiếu đáp án của một đề. Trả {ok, fail, total}; ném lỗi nếu AI chưa bật hoặc giáo viên không đồng ý gửi
+  async aiFillExam(examId) {
+    const st = await aiStatus();
+    if (!st.ready) throw new Error(aiOffMsg(st));
+    if (!confirm(aiConsent(st))) throw new Error('Đã hủy');
+    const qs = window.LBImport.examQuestions(examId);
+    await flushBank();   // ảnh câu hỏi phải nằm trên máy chủ trước khi nhờ AI
+    const r = await aiFill(aiCandidates(qs));
+    await flushBank();
+    return {ok: r.ok, fail: r.fail, total: r.total};
+  }
+};
 
 /* ---------- Khởi động ---------- */
 LB.ready.then(async () => {

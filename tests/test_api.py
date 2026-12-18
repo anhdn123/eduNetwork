@@ -2409,6 +2409,322 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(lan.post("/api/web/fetch", {"url": "ftp://example.com/x"})[0], 400)
         self.assertEqual(lan.post("/api/web/fetch", {})[0], 400)
 
+    def test_zz_crawl_manual(self):
+        """File đề bị robots.txt cấm máy tải → trạng thái “cần tải tay”; giáo viên tự dán link bài / link file."""
+        import shutil
+        from server import crawl
+        fx = tempfile.mkdtemp(prefix="lbai_crawl2_")
+        old_env = os.environ.get("LBAI_CRAWL_FIXTURE")
+        os.environ["LBAI_CRAWL_FIXTURE"] = fx
+        crawl._robots.clear()
+
+        def put(rel, data):
+            full = os.path.join(fx, *rel.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "wb") as f:
+                f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+        pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
+        post = lambda body: f"<html><head><title>Đề thi cuối kỳ 1 Toán 9 mẫu</title></head><body><main><article>{body}</article></main></body></html>"
+        put("robots.txt", "User-agent: *\nDisallow: /pdf-cam/\n")
+        put("ds.html", '<html><body><main><a href="/de-thi-cuoi-ky-1-toan-9-a.html">Đề thi cuối kỳ 1 Toán 9 A</a></main></body></html>')
+        put("de-thi-cuoi-ky-1-toan-9-a.html", post('<a href="/pdf-cam/a.pdf">Tải</a>'))
+        put("de-thi-cuoi-ky-1-toan-9-b.html", post('<a href="/pdf-ok/b.pdf">Tải</a>'))
+        put("pdf-cam/a.pdf", pdf)
+        put("pdf-cam/c.pdf", pdf + b"c")
+        put("pdf-ok/b.pdf", pdf + b"b")
+        put("pdf-ok/d.pdf", pdf + b"d")
+        try:
+            admin, binh = self.C(), self.C()
+            admin.post("/api/login", {"username": "admin", "password": ADMIN_PW})
+            binh.post("/api/login", {"username": "binh", "password": type(self).binh_pw})
+            base = {"subject": "Toán", "grade": "9", "cat": "ck1"}
+            self.assertEqual(admin.post("/api/crawl/sources", {**base, "url": "https://crawl-fixture.test/ds.html"})[0], 200)
+            st, r = binh.post("/api/crawl/scan", {**base, "limit": 5})
+            self.assertEqual(st, 200, r)
+            self.assertEqual([(i["kind"], i["status"]) for i in r["items"]], [("pdf", "manual")])
+            self.assertTrue(any("robots" in n for n in r["notes"]), r["notes"])
+            mid = r["items"][0]["id"]
+            st, e = binh.get(f"/api/crawl/items/{mid}/file")
+            self.assertEqual(st, 400)
+            self.assertIn("robots", e["error"])
+            self.assertEqual(binh.patch(f"/api/crawl/items/{mid}", {"status": "imported", "exam_key": "k-manual", "n_questions": 3, "n_noans": 1})[0], 200)
+            # tự dán link: bài (file được phép), link file thẳng (được phép / bị cấm), link trùng, link nội bộ
+            urls = ["https://crawl-fixture.test/de-thi-cuoi-ky-1-toan-9-b.html", "https://crawl-fixture.test/pdf-ok/d.pdf", "https://crawl-fixture.test/pdf-cam/c.pdf"]
+            st, r = binh.post("/api/crawl/add", {**base, "urls": urls + [urls[0]]})
+            self.assertEqual(st, 200, r)
+            got = {i["page_url"]: (i["kind"], i["status"]) for i in r["items"]}
+            self.assertEqual(got, {urls[0]: ("pdf", "found"), urls[1]: ("pdf", "found"), urls[2]: ("pdf", "manual")})
+            self.assertTrue(all(i["title"] for i in r["items"]))
+            self.assertEqual(r["new"], 3)
+            st, r = binh.post("/api/crawl/add", {**base, "urls": [urls[0]]})
+            self.assertEqual((st, r["new"]), (200, 0))
+            self.assertEqual(binh.post("/api/crawl/add", {**base, "urls": ["http://127.0.0.1/x.pdf"]})[0], 400)
+            self.assertEqual(binh.post("/api/crawl/add", {**base, "urls": []})[0], 400)
+            self.assertEqual(binh.post("/api/crawl/add", {**base, "urls": ["https://crawl-fixture.test/x"] * 1 + [f"https://crawl-fixture.test/{i}" for i in range(11)]})[0], 400)
+            items = {i["page_url"]: i for i in binh.get("/api/crawl/items")[1]["items"]}
+            st, _ = binh.get(f"/api/crawl/items/{items[urls[1]]['id']}/file")
+            self.assertEqual(st, 200)
+            self.assertEqual(binh.get(f"/api/crawl/items/{items[urls[2]]['id']}/file")[0], 400)
+            # lọc bài theo danh mục: bỏ loại đề khác, đề HSG, đề cương; giữ tiêu đề chung chung
+            for cat, title, ok in (("ck1", "Đề Thi Học Kỳ 1 Toán 9", True), ("ck1", "Đề thi giữa học kỳ 1 Toán 9", False), ("gk1", "Đề giữa HK1 Toán 9", True),
+                                   ("ck1", "20 Đề Thi HSG Toán 9", False), ("ck1", "Đề cương học kì 1 Toán 9", False), ("ck1", "30 Đề Thi Thử Toán 9", False),
+                                   ("ts10hp", "Đề thi thử vào lớp 10 Hải Phòng", True), ("ts10hy", "Đề thi thử vào lớp 10 Hải Phòng", False), ("gk1", "Đề kiểm tra Toán 9", True)):
+                self.assertEqual(crawl.cat_match(cat, title), ok, (cat, title))
+            # dọn
+            for i in binh.get("/api/crawl/items")[1]["items"]:
+                binh.delete(f"/api/crawl/items/{i['id']}")
+            for s_ in admin.get("/api/crawl/meta")[1]["sources"]:
+                admin.delete(f"/api/crawl/sources/{s_['id']}")
+        finally:
+            if old_env is None:
+                os.environ.pop("LBAI_CRAWL_FIXTURE", None)
+            else:
+                os.environ["LBAI_CRAWL_FIXTURE"] = old_env
+            crawl._robots.clear()
+            shutil.rmtree(fx, ignore_errors=True)
+
+    def test_zz_crawl(self):
+        """Cào đề (chế độ fixture, không đi mạng thật): nguồn (chỉ admin), quét có robots.txt, tải file pdf/docx/html, trùng hash, chuyển trạng thái, phân quyền."""
+        import io
+        import shutil
+        import zipfile
+        from server import crawl, webfetch
+        fx = tempfile.mkdtemp(prefix="lbai_crawl_")
+        old_env = os.environ.get("LBAI_CRAWL_FIXTURE")
+        os.environ["LBAI_CRAWL_FIXTURE"] = fx
+        crawl._robots.clear()
+
+        def put(rel, data):
+            full = os.path.join(fx, *rel.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "wb") as f:
+                f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+        pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
+        W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+        doc = (f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{W}" xmlns:m="{M}"><w:body>'
+               '<w:p><w:r><w:t>Câu 1. Giá trị của biểu thức</w:t></w:r><w:r><w:tab/></w:r><m:oMath><m:r><m:t>1+1</m:t></m:r></m:oMath><w:r><w:t> bằng</w:t></w:r></w:p>'
+               '<w:p><w:r><w:t>A. 1</w:t></w:r></w:p><w:p><w:r><w:t>B. 2</w:t></w:r></w:p>'
+               '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Ô một</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Ô hai</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+               '</w:body></w:document>')
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("word/document.xml", doc)
+        post = lambda body: f"<html><head><title>x</title></head><body><main><article>{body}</article></main></body></html>"
+        put("robots.txt", "User-agent: *\nDisallow: /cam/\n")
+        put("index.html", """<html><body><nav><a href="/">Trang chủ</a><a href="/category/de-thi/">Đề thi</a></nav><main>
+            <a href="/de-thi-toan-9-pdf.html">Đề thi giữa kì 1 Toán 9 (PDF)</a>
+            <a href="/de-thi-toan-9-word.html">Đề kiểm tra Toán 9 (Word)</a>
+            <a href="/cam/de-thi-toan-9-bi-chan.html">Đề thi Toán 9 bị chặn</a>
+            <a href="/de-kiem-tra-toan-9-html.html">Đề kiểm tra Toán 9 (trang chữ)</a>
+            <a href="/de-thi-toan-9-pdf-bis.html">Đề thi Toán 9 (bản sao)</a>
+            <a href="/de-thi-toan-10-khac-khoi.html">Đề thi Toán lớp 10</a>
+            </main></body></html>""")
+        put("de-thi-toan-9-pdf.html", post('<h1>Đề PDF</h1><a href="/files/de1.pdf?dl=1">Tải đề</a>'))
+        put("de-thi-toan-9-pdf-bis.html", post('<h1>Đề PDF bản sao</h1><iframe src="/files/de1.pdf"></iframe>'))
+        put("de-thi-toan-9-word.html", post('<h1>Đề Word</h1><a href="/files/de2.docx">Tải đề</a>'))
+        put("cam/de-thi-toan-9-bi-chan.html", post('<a href="/files/de1.pdf">x</a>'))
+        put("de-kiem-tra-toan-9-html.html", post("<h1>Đề kiểm tra</h1>" + "".join(f"<p>Câu {i}. Tính {i}+{i} bằng bao nhiêu?</p><p>A. 1 B. 2 C. 3 D. 4</p>" for i in range(1, 7))))
+        put("files/de1.pdf", pdf)
+        put("files/de2.docx", buf.getvalue())
+        try:
+            admin, lan, binh = self.C(), self.C(), self.C()
+            admin.post("/api/login", {"username": "admin", "password": ADMIN_PW})
+            lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+            binh.post("/api/login", {"username": "binh", "password": type(self).binh_pw})
+            src = {"subject": "Toán", "grade": "9", "cat": "gk1", "url": "https://crawl-fixture.test/"}
+            # nguồn cài sẵn (thcs.toanmath.com, 22 trang) có từ lần khởi động đầu; xóa để thử trên nguồn fixture
+            seeded = admin.get("/api/crawl/meta")[1]["sources"]
+            self.assertEqual(len(seeded), 22)
+            self.assertTrue(all(s_["url"].startswith("https://thcs.toanmath.com/") for s_ in seeded))
+            self.assertIn(("9", "ck1", "https://thcs.toanmath.com/de-thi-hk1-toan-9"), [(s_["grade"], s_["cat"], s_["url"]) for s_ in seeded])
+            for s_ in seeded:
+                self.assertEqual(admin.delete(f"/api/crawl/sources/{s_['id']}")[0], 200)
+            from server import db as dbm
+            con = dbm.connect() if hasattr(dbm, "connect") else None
+            if con is not None:
+                dbm.seed_crawl_sources(con)   # đã cài một lần → không thêm lại nguồn đã xóa
+                con.commit()
+                con.close()
+            self.assertEqual(admin.get("/api/crawl/meta")[1]["sources"], [])
+            # --- meta + nguồn ---
+            st, m = lan.get("/api/crawl/meta?subject=To%C3%A1n&grade=9")
+            self.assertEqual(st, 200)
+            self.assertEqual([c["id"] for c in m["cats"]], ["ks", "gk1", "ck1", "gk2", "ck2", "ts10hp", "ts10hy", "tnthpt"])
+            self.assertIn("Toán", m["subjects"])
+            self.assertEqual((m["can_manage"], m["sources"]), (False, []))
+            self.assertEqual(self.C().get("/api/crawl/meta")[0], 401)
+            self.assertEqual(lan.post("/api/crawl/sources", src)[0], 403)
+            self.assertEqual(lan.post("/api/crawl/scan", {"subject": "Toán", "grade": "9", "cat": "gk1"})[0], 400)    # chưa có nguồn
+            st, r = admin.post("/api/crawl/sources", src)
+            self.assertEqual(st, 200, r)
+            sid = r["id"]
+            self.assertEqual(admin.post("/api/crawl/sources", src)[0], 409)
+            for bad in ("http://127.0.0.1/", "http://localhost/x", "http://10.0.0.5/", "ftp://crawl-fixture.test/", "https://" + "a" * 600 + ".com/"):
+                self.assertEqual(admin.post("/api/crawl/sources", {**src, "url": bad})[0], 400, bad)
+            self.assertEqual(admin.post("/api/crawl/sources", {**src, "cat": "ts10hp", "grade": "6"})[0], 400)       # danh mục không áp dụng cho khối
+            self.assertEqual(admin.post("/api/crawl/sources", {**src, "cat": "zzz"})[0], 400)
+            self.assertEqual(admin.post("/api/crawl/sources", {**src, "grade": "13"})[0], 400)
+            st, r2 = admin.post("/api/crawl/sources", {**src, "cat": "ck1"})
+            self.assertEqual(admin.delete(f"/api/crawl/sources/{r2['id']}"), (200, {"ok": True}))
+            self.assertEqual(admin.delete(f"/api/crawl/sources/{r2['id']}")[0], 404)
+            self.assertEqual(lan.delete(f"/api/crawl/sources/{sid}")[0], 403)
+            m = lan.get("/api/crawl/meta?subject=To%C3%A1n&grade=9")[1]
+            self.assertEqual([s["url"] for s in m["sources"]], [src["url"]])
+            self.assertTrue(admin.get("/api/crawl/meta")[1]["can_manage"])
+            # --- quét ---
+            body = {"subject": "Toán", "grade": "9", "cat": "gk1", "limit": 10}
+            self.assertEqual(lan.post("/api/crawl/scan", {**body, "limit": 11})[0], 400)
+            self.assertEqual(lan.post("/api/crawl/scan", {**body, "cat": "ts10hp"})[0], 400)
+            st, r = lan.post("/api/crawl/scan", body)
+            self.assertEqual(st, 200, r)
+            self.assertEqual(r["new"], 4)                                                                           # pdf, pdf bản sao, docx, html (bài /cam/ bị chặn, bài lớp 10 bị loại)
+            self.assertEqual(sorted(i["kind"] for i in r["items"]), ["docx", "html", "pdf", "pdf"])
+            self.assertTrue(all(i["status"] == "found" and i["cat_name"] == "Đề giữa kỳ 1" for i in r["items"]))
+            self.assertTrue(any("robots" in n for n in r["notes"]), r["notes"])
+            self.assertFalse(r["more"])
+            by = {i["page_url"].rsplit("/", 1)[1]: i for i in r["items"]}
+            self.assertEqual(by["de-thi-toan-9-pdf.html"]["file_url"], "https://crawl-fixture.test/files/de1.pdf?dl=1")
+            st, r = lan.post("/api/crawl/scan", body)                                                               # quét lại không tạo trùng
+            self.assertEqual((st, r["new"], r["items"]), (200, 0, []))
+            self.assertTrue(any("robots" in n for n in r["notes"]))
+            st, r = lan.post("/api/crawl/scan", {**body, "limit": 1})
+            self.assertEqual(st, 200)
+            self.assertEqual(r["new"], 0)
+            self.assertEqual(binh.get("/api/crawl/items")[1], {"items": []})                                       # giáo viên khác không thấy
+            items = lan.get("/api/crawl/items")[1]["items"]
+            self.assertEqual(len(items), 4)
+            self.assertEqual(len(lan.get("/api/crawl/items?status=imported")[1]["items"]), 0)
+            self.assertEqual(admin.get("/api/crawl/items")[1], {"items": []})                                      # admin cũng chỉ thấy của mình
+            ip, ip2, idoc, ihtml = by["de-thi-toan-9-pdf.html"], by["de-thi-toan-9-pdf-bis.html"], by["de-thi-toan-9-word.html"], by["de-kiem-tra-toan-9-html.html"]
+            # --- tải file ---
+            st, data, resp = lan.get(f"/api/crawl/items/{ip['id']}/file", raw=True)
+            self.assertEqual(st, 200)
+            self.assertEqual((data, resp.getheader("Content-Type")), (pdf, "application/pdf"))
+            self.assertTrue(resp.getheader("X-File-Name").endswith(".pdf"))
+            self.assertIn("text/plain", (lan.get(f"/api/crawl/items/{idoc['id']}/file", raw=True)[2].getheader("Content-Type")))
+            st, data, resp = lan.get(f"/api/crawl/items/{idoc['id']}/file", raw=True)
+            txt = data.decode("utf-8")
+            self.assertTrue(resp.getheader("X-File-Name").endswith(".txt"))
+            self.assertIn("Câu 1. Giá trị của biểu thức 1+1 bằng", txt)
+            self.assertIn("A. 1\nB. 2", txt)
+            self.assertIn("Ô một | Ô hai", txt)
+            st, data, resp = lan.get(f"/api/crawl/items/{ihtml['id']}/file", raw=True)
+            self.assertEqual(st, 200)
+            self.assertIn("Câu 1.", data.decode("utf-8"))
+            self.assertTrue(resp.getheader("X-File-Name").endswith(".txt"))
+            self.assertEqual(binh.get(f"/api/crawl/items/{ip['id']}/file")[0], 404)
+            self.assertEqual(admin.get(f"/api/crawl/items/{ip['id']}/file")[0], 404)
+            # --- chuyển trạng thái ---
+            P = f"/api/crawl/items/{ip['id']}"
+            self.assertEqual(lan.patch(P, {"status": "accepted", "lib_id": 1})[0], 400)                             # chưa nhập
+            self.assertEqual(lan.patch(P, {"status": "imported", "n_questions": 3})[0], 400)                        # thiếu exam_key
+            self.assertEqual(lan.patch(P, {"status": "imported", "exam_key": "x" * 81, "n_questions": 3})[0], 400)
+            self.assertEqual(lan.patch(P, {"status": "bogus"})[0], 400)
+            self.assertEqual(lan.patch(P, {"status": "found"})[0], 400)                                             # chỉ từ failed
+            self.assertEqual(binh.patch(P, {"status": "rejected"})[0], 404)
+            st, r = lan.patch(P, {"status": "imported", "exam_key": "ex-1", "n_questions": 12, "n_noans": 2})
+            self.assertEqual((st, r["status"], r["exam_key"], r["n_questions"], r["n_noans"]), (200, "imported", "ex-1", 12, 2))
+            self.assertEqual(lan.patch(P, {"status": "imported", "exam_key": "ex-2", "n_questions": 1})[0], 400)    # đã nhập rồi
+            self.assertEqual(len(lan.get("/api/crawl/items?status=imported")[1]["items"]), 1)
+            # trùng hash với đề đã nhập → 409 + rejected
+            st, e = lan.get(f"/api/crawl/items/{ip2['id']}/file")
+            self.assertEqual(st, 409, e)
+            self.assertIn(f"#{ip['id']}", e["error"])
+            r = [i for i in lan.get("/api/crawl/items")[1]["items"] if i["id"] == ip2["id"]][0]
+            self.assertEqual((r["status"], r["error"]), ("rejected", e["error"]))
+            # chấp nhận vào Kho đề
+            con = db.connect()                                                                                      # dòng kho đề chèn thẳng (không tạo đề phụ làm lệch test kho đề chạy sau)
+            uid = {u: con.execute("SELECT id FROM users WHERE username=?", (u,)).fetchone()["id"] for u in ("lan", "binh")}
+            lib_lan, lib_binh = (con.execute("INSERT INTO library(owner_id,exam_id,title,created_at) VALUES(?,?,?,?)", (uid[u], 0, "Đề cào", 1)).lastrowid for u in ("lan", "binh"))
+            con.commit()
+            con.close()
+            self.assertEqual(lan.patch(P, {"status": "accepted", "lib_id": lib_binh})[0], 404)                     # kho đề của người khác
+            self.assertEqual(lan.patch(P, {"status": "accepted"})[0], 400)
+            st, r = lan.patch(P, {"status": "accepted", "lib_id": lib_lan})
+            self.assertEqual((st, r["status"], r["lib_id"]), (200, "accepted", lib_lan))
+            self.assertEqual(lan.patch(P, {"status": "rejected"})[0], 400)                                          # đã vào kho thì không bỏ ở đây
+            con = db.connect()
+            con.execute("DELETE FROM library WHERE id IN (?,?)", (lib_lan, lib_binh))
+            con.commit()
+            con.close()
+            self.assertEqual(lan.get(f"/api/crawl/items/{ip['id']}/file")[0], 400)                                  # đã xử lý
+            # lỗi → thử lại → bỏ → xóa
+            D = f"/api/crawl/items/{idoc['id']}"
+            self.assertEqual(lan.patch(D, {"status": "failed"})[0], 400)                                            # thiếu error
+            self.assertEqual(lan.patch(D, {"status": "failed", "error": "Không tách được câu hỏi nào"})[1]["status"], "failed")
+            self.assertEqual(lan.patch(D, {"status": "failed", "error": "y" * 301})[0], 400)
+            self.assertEqual(lan.patch(D, {"status": "found"})[1]["error"], "")
+            self.assertEqual(lan.patch(D, {"status": "rejected"})[1]["status"], "rejected")
+            self.assertEqual(binh.delete(D)[0], 404)
+            self.assertEqual(lan.delete(D), (200, {"ok": True}))
+            self.assertEqual(lan.delete(D)[0], 404)
+            self.assertEqual(len(lan.get("/api/crawl/items")[1]["items"]), 3)
+            # tải lỗi → failed + error, rồi thử lại được
+            put("files/de1.pdf", b"khong phai pdf")
+            st, e = lan.get(f"/api/crawl/items/{ihtml['id']}/file")                                                 # html vẫn tải được
+            self.assertEqual(st, 200)
+            os.remove(os.path.join(fx, "files", "de2.docx"))
+            lan.post("/api/crawl/scan", body)                                                                       # bài docx đã xóa dòng → cào lại ra item mới
+            nd = [i for i in lan.get("/api/crawl/items?status=found")[1]["items"] if i["kind"] == "docx"][0]
+            st, e = lan.get(f"/api/crawl/items/{nd['id']}/file")
+            self.assertEqual(st, 400, e)
+            f = [i for i in lan.get("/api/crawl/items?status=failed")[1]["items"] if i["id"] == nd["id"]][0]
+            self.assertEqual(f["error"], e["error"])
+            self.assertEqual(lan.patch(f"/api/crawl/items/{nd['id']}", {"status": "found"})[1]["status"], "found")
+            # --- hàm thuần: Drive, robots, docx ---
+            self.assertEqual(crawl.find_files('<a href="https://drive.google.com/open?id=AbC123xyz_-9">d</a><iframe src="https://drive.google.com/file/d/ZZZ1234567890/preview"></iframe>', "https://x.vn/a"),
+                             [("drive", "https://drive.google.com/file/d/AbC123xyz_-9/view"), ("drive", "https://drive.google.com/file/d/ZZZ1234567890/view")])
+            self.assertEqual(crawl.find_files("<p>chỉ chữ</p>", "https://x.vn/a"), [])
+            rules = crawl._parse_robots("User-agent: *\nDisallow: /a/\nAllow: /a/ok\nDisallow: /*.pdf$\n\nUser-agent: Googlebot\nDisallow: /\n")
+            ok = lambda p: max([(len(pt), al) for al, pt in rules if crawl._rule_match(pt, p)] or [(0, True)])[1]
+            self.assertEqual((ok("/a/x"), ok("/a/ok/1"), ok("/b/x.pdf"), ok("/b/x.pdfx"), ok("/c")), (False, True, False, True, True))
+            with self.assertRaises(webfetch.FetchError):
+                crawl.docx_text(b"khong phai zip")
+            bad = io.BytesIO()
+            with zipfile.ZipFile(bad, "w") as z:
+                z.writestr("x.txt", "a")
+            with self.assertRaises(webfetch.FetchError):
+                crawl.docx_text(bad.getvalue())
+            calls, old_get, old_gap = [], crawl.GET_BYTES, crawl.MIN_GAP
+            confirm = ('<html><form id="download-form" action="https://drive.usercontent.google.com/download" method="get">'
+                       '<input type="hidden" name="id" value="AbC123xyz0"><input type="hidden" name="confirm" value="t"><input type="hidden" name="uuid" value="u-1"></form></html>').encode()
+
+            def fake(url, max_bytes=0, accept="*/*"):
+                calls.append(url)
+                return (url, "text/html", confirm) if "drive.google.com/uc" in url else (url, "application/pdf", pdf)
+            robots_txt = {"v": ""}   # robots.txt giả cho google.com (không đi mạng thật)
+            old_text = crawl.GET
+            crawl.GET_BYTES, crawl.GET, crawl.MIN_GAP = fake, (lambda url: (url, robots_txt["v"])), 0
+            crawl._robots.clear()
+            try:
+                self.assertEqual(crawl.download("drive", "https://drive.google.com/file/d/AbC123xyz0/view")[:2], ("pdf", pdf))
+                # Drive thật cấm máy tải (/uc) → báo cần tải tay, không gọi tải
+                crawl._robots.clear()
+                robots_txt["v"] = "User-agent: *\nAllow: /file\nDisallow: /\n"
+                n0 = len(calls)
+                with self.assertRaises(webfetch.FetchError) as cm:
+                    crawl.download("drive", "https://drive.google.com/file/d/AbC123xyz0/view")
+                self.assertIn("robots", str(cm.exception))
+                self.assertEqual(len(calls), n0)
+            finally:
+                crawl.GET_BYTES, crawl.GET, crawl.MIN_GAP = old_get, old_text, old_gap
+                crawl._robots.clear()
+            self.assertEqual(calls[0], "https://drive.google.com/uc?export=download&id=AbC123xyz0")
+            self.assertIn("drive.usercontent.google.com/download?", calls[1])
+            self.assertIn("confirm=t", calls[1])
+            self.assertIn("uuid=u-1", calls[1])
+            # fixture không đọc ra ngoài thư mục
+            self.assertEqual(crawl._fixture_file("https://crawl-fixture.test/../x"), "")
+            self.assertIsNone(crawl._fixture_file("https://example.com/index.html"))
+        finally:
+            if old_env is None:
+                os.environ.pop("LBAI_CRAWL_FIXTURE", None)
+            else:
+                os.environ["LBAI_CRAWL_FIXTURE"] = old_env
+            crawl._robots.clear()
+            shutil.rmtree(fx, ignore_errors=True)
+
     def test_zz_proctor(self):
         """Giám sát chống gian lận khi làm online: học sinh báo sự kiện (rời trang, chụp màn hình, sao chép…), mở ở tab khác được ghi lại,
         đủ số lần thì báo tự nộp; giáo viên thấy số lần + nhật ký ở kết quả và bài làm; tắt giám sát thì không ghi nữa."""

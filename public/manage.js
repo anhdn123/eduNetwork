@@ -10,8 +10,8 @@ let tab = 'classes', classes = [], curClass = null;
 if (me.role === 'admin') $('#tab-teachers').hidden = false;
 $$('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; $$('#tabs button').forEach(x => x.classList.toggle('on', x === b)); draw(); });
 
-const draw = () => ({classes: drawClasses, attend: drawAttend, practice: drawPractice, bonus: drawBonus, points: drawPoints, reports: drawReports, help: drawHelp, assign: drawAssign, library: drawLibrary, photo: drawPhoto, refs: () => LBRefs.draw(view, {role: 'teacher'}), parents: drawParents, teachers: drawTeachers})[tab]();
-const hashTab = () => { if (['#practice', '#bonus', '#attend', '#points', '#reports', '#help', '#library', '#photo', '#refs'].includes(location.hash)) { tab = location.hash.slice(1); $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab)); const on = $('#tabs button.on'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'}); return true; } };
+const draw = () => ({classes: drawClasses, attend: drawAttend, practice: drawPractice, bonus: drawBonus, points: drawPoints, reports: drawReports, help: drawHelp, assign: drawAssign, library: drawLibrary, photo: drawPhoto, refs: () => LBRefs.draw(view, {role: 'teacher'}), crawl: () => LBCrawl.draw(view), parents: drawParents, teachers: drawTeachers})[tab]();
+const hashTab = () => { if (['#practice', '#bonus', '#attend', '#points', '#reports', '#help', '#library', '#photo', '#refs', '#crawl'].includes(location.hash)) { tab = location.hash.slice(1); $$('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === tab)); const on = $('#tabs button.on'); if (on) on.scrollIntoView({block: 'nearest', inline: 'center'}); return true; } };
 hashTab();
 window.addEventListener('hashchange', () => { if (hashTab()) draw(); });
 const fail = e => toast(e.message || 'Có lỗi xảy ra');

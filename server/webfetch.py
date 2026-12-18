@@ -119,6 +119,36 @@ def fetch(url):
     raise FetchError("Trang chuyển hướng quá nhiều lần")
 
 
+def fetch_bytes(url, max_bytes=15_000_000, accept="*/*"):
+    """Tải nhị phân (PDF, Word…): trả (url cuối cùng, content-type, bytes). Cùng kiểm tra SSRF với fetch() ở MỌI lần chuyển hướng."""
+    for _ in range(6):
+        scheme, host, port, ip, path = _check_url(url)
+        conn = (_HTTPS if scheme == "https" else _HTTP)(host, ip, port)
+        try:
+            conn.request("GET", path, headers={"Host": host if port in (80, 443) else f"{host}:{port}", "User-Agent": UA,
+                                               "Accept": accept, "Accept-Language": "vi,en;q=0.5", "Accept-Encoding": "identity"})
+            r = conn.getresponse()
+            if r.status in (301, 302, 303, 307, 308):
+                loc = r.getheader("Location")
+                if not loc:
+                    raise FetchError("Trang chuyển hướng không hợp lệ")
+                url = urllib.parse.urljoin(url, loc)
+                continue
+            if r.status != 200:
+                raise FetchError(f"Trang trả về lỗi {r.status}" + (" (trang chặn máy chủ tải tự động)" if r.status in (401, 403, 429) else ""))
+            data = r.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise FetchError(f"File quá lớn (trên {max_bytes // 1_000_000} MB)")
+            return url, (r.getheader("Content-Type") or "").lower(), data
+        except (OSError, http.client.HTTPException) as e:
+            if isinstance(e, ssl.SSLError):
+                raise FetchError("Không kết nối an toàn được tới trang (lỗi chứng chỉ HTTPS)")
+            raise FetchError("Không tải được file (hết thời gian chờ hoặc mất kết nối)")
+        finally:
+            conn.close()
+    raise FetchError("Trang chuyển hướng quá nhiều lần")
+
+
 # ---------- bóc nội dung chính ----------
 SKIP = {"script", "style", "noscript", "template", "svg", "iframe", "head", "nav", "footer", "header", "aside", "form",
         "button", "select", "textarea", "object", "embed", "video", "audio", "canvas", "map"}

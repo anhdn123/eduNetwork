@@ -388,7 +388,39 @@ CREATE TABLE IF NOT EXISTS ref_links(           -- kho tham khảo: link giáo v
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ref_links_owner ON ref_links(owner_id, status);
-CREATE TABLE IF NOT EXISTS site_settings(       -- cài đặt chung của trang (admin chỉnh), ví dụ key 'exam_countdown' = JSON đồng hồ đếm ngược kỳ thi
+CREATE TABLE IF NOT EXISTS crawl_sources(       -- cào đề: trang danh mục đề do quản trị viên khai báo theo môn / khối / danh mục
+  id INTEGER PRIMARY KEY,
+  subject TEXT NOT NULL,
+  grade TEXT NOT NULL,
+  cat TEXT NOT NULL,
+  url TEXT NOT NULL,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  UNIQUE(subject, grade, cat, url)
+);
+CREATE TABLE IF NOT EXISTS crawl_items(         -- cào đề: đề tìm được; hàng chờ duyệt của giáo viên (imported) → kho đề (accepted)
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  grade TEXT NOT NULL DEFAULT '',
+  cat TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  page_url TEXT NOT NULL,
+  file_url TEXT NOT NULL,
+  kind TEXT NOT NULL,                           -- pdf | docx | drive | html
+  status TEXT NOT NULL DEFAULT 'found',         -- found | manual (web cấm máy tải, giáo viên tải tay) | imported | accepted | rejected | failed
+  exam_key TEXT NOT NULL DEFAULT '',
+  n_questions INTEGER NOT NULL DEFAULT 0,
+  n_noans INTEGER NOT NULL DEFAULT 0,
+  lib_id INTEGER,
+  file_hash TEXT,
+  error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(owner_id, page_url, file_url)
+);
+CREATE INDEX IF NOT EXISTS idx_crawl_items_owner ON crawl_items(owner_id, status);
+CREATE TABLE IF NOT EXISTS site_settings(     -- cài đặt chung của trang (admin chỉnh), ví dụ key 'exam_countdown' = JSON đồng hồ đếm ngược kỳ thi
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   updated_at INTEGER NOT NULL
@@ -457,6 +489,7 @@ def init():
     for tbl in ("classes", "users"):
         if "level_matrix" not in [r[1] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()]:
             con.execute(f"ALTER TABLE {tbl} ADD COLUMN level_matrix TEXT")
+    seed_crawl_sources(con)
     con.execute("PRAGMA journal_mode=WAL")
     con.commit()
     con.close()
@@ -467,6 +500,27 @@ def connect():
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
     return con
+
+
+# Nguồn cào đề cài sẵn (thêm MỘT lần cho mỗi bộ: quản trị viên xóa nguồn nào thì lần khởi động sau không thêm lại)
+CRAWL_SEEDS = {
+    "toanmath_thcs_v1": [("Toán", str(g), cat, f"https://thcs.toanmath.com/{slug}-toan-{g}")
+                         for g in (6, 7, 8, 9)
+                         for cat, slug in (("ks", "khao-sat-chat-luong"), ("gk1", "de-thi-giua-hk1"), ("ck1", "de-thi-hk1"),
+                                           ("gk2", "de-thi-giua-hk2"), ("ck2", "de-thi-hk2"))]
+                        + [("Toán", "9", cat, "https://thcs.toanmath.com/de-thi-tuyen-sinh-lop-10-mon-toan") for cat in ("ts10hp", "ts10hy")],
+}
+
+
+def seed_crawl_sources(con):
+    for key, rows in CRAWL_SEEDS.items():
+        k = "crawl_seed:" + key
+        if con.execute("SELECT 1 FROM site_settings WHERE key=?", (k,)).fetchone():
+            continue
+        t = int(time.time())
+        for subject, grade, cat, url in rows:
+            con.execute("INSERT OR IGNORE INTO crawl_sources(subject,grade,cat,url,created_by,created_at) VALUES(?,?,?,?,NULL,?)", (subject, grade, cat, url, t))
+        con.execute("INSERT INTO site_settings(key,value,updated_at) VALUES(?,?,?)", (k, str(len(rows)), t))
 
 
 def now() -> int:
