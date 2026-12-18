@@ -561,6 +561,8 @@ def add_post(con, owner_id, subject, grade, cat, purl, title, budget, note, now)
         m = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
         title = htmlmod.unescape(re.sub(r"\s+", " ", m.group(1))).strip()[:200] if m else purl
     files = find_files(html, pfinal)
+    if any(k == "pdf" for k, _ in files):   # bài đăng cả PDF lẫn Word: chỉ giữ PDF (đọc được công thức, hình)
+        files = [(k, u) for k, u in files if k != "docx"]
     if not files:
         note(f"Bài không có file đề: {purl}")
     ids = []

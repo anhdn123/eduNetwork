@@ -913,6 +913,9 @@ html[data-theme=dark] .about-v5 .last span,html[data-theme=dark] .profile-flow s
 .cw-links textarea{display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:9px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:12.5px;resize:vertical;background:var(--card);color:inherit}
 .cw-links .cw-act{margin-top:8px}
 .cw-up{cursor:pointer;position:relative}
+.cw-mrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 4px 8px}
+.cw-mrow span{flex:1 1 220px}
+.cw-it.cw-over{outline:2px dashed var(--brand,#2a2b86);outline-offset:2px}
 /* === NỀN TỐI TỰ SINH (tools/gen_dark_css.py) — không sửa tay === */
 :where(html[data-theme=dark]) .header{background:#171a2b}
 :where(html[data-theme=dark]) .nav a{color:#a7b2bf}

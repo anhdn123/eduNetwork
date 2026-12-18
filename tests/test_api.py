@@ -2428,7 +2428,7 @@ class ApiTest(unittest.TestCase):
         put("robots.txt", "User-agent: *\nDisallow: /pdf-cam/\n")
         put("ds.html", '<html><body><main><a href="/de-thi-cuoi-ky-1-toan-9-a.html">Đề thi cuối kỳ 1 Toán 9 A</a></main></body></html>')
         put("de-thi-cuoi-ky-1-toan-9-a.html", post('<a href="/pdf-cam/a.pdf">Tải</a>'))
-        put("de-thi-cuoi-ky-1-toan-9-b.html", post('<a href="/pdf-ok/b.pdf">Tải</a>'))
+        put("de-thi-cuoi-ky-1-toan-9-b.html", post('<a href="/pdf-ok/b.pdf">Tải PDF</a> <a href="/pdf-ok/b.docx">Tải Word</a>'))   # có PDF → bỏ bản Word
         put("pdf-cam/a.pdf", pdf)
         put("pdf-cam/c.pdf", pdf + b"c")
         put("pdf-ok/b.pdf", pdf + b"b")

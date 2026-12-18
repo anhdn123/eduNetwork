@@ -109,6 +109,7 @@ function shell() {
   $('#cw-go').onclick = runAll;
   $('#cw-add').onclick = runLinks;
   root.onchange = onUpload;
+  root.ondragover = root.ondragleave = root.ondrop = onDrag;   // gán thuộc tính (không cộng dồn khi vẽ lại tab)
   $('#cw-stop').onclick = () => { stopFlag = true; $('#cw-state').textContent = 'Sẽ dừng sau đề đang chạy...'; };
   root.onclick = onClick;
 }
@@ -133,6 +134,13 @@ function drawSources() {
     + '<p class="cw-fine">Hệ thống tôn trọng robots.txt của từng trang, chỉ tải đề để dùng trong lớp học của bạn và luôn giữ link nguồn của đề.</p>';
 }
 
+// Nút cho đề “cần tải tay”: tải file trên web gốc (người dùng tự bấm) → chọn file vừa tải để tách câu
+function manualBtns(it) {
+  const link = safeUrl(it.page_url), f = safeUrl(it.file_url), dl = f || link;
+  return (dl ? `<a class="btn btn-blue sm" href="${esc(dl)}" target="_blank" rel="noopener noreferrer" title="Mở file đề trên web gốc rồi lưu về máy">⬇ Tải file</a>` : '')
+    + (link && link !== dl ? `<a class="btn btn-outline sm" href="${esc(link)}" target="_blank" rel="noopener noreferrer">↗ Mở bài</a>` : '')
+    + `<label class="btn btn-outline sm cw-up">📄 Chọn file đã tải<input type="file" accept=".pdf,application/pdf,image/png,image/jpeg" data-up="${it.id}" hidden></label>`;
+}
 function itemCard(it, kind) {
   const link = safeUrl(it.page_url);
   const head = `<div class="cw-it-t">${esc(it.title || '(không tên)')}</div>
@@ -145,12 +153,8 @@ function itemCard(it, kind) {
       + `<a class="btn btn-outline sm" href="teacher-builder.html" target="_blank" rel="noopener">✎ Sửa trong ngân hàng</a>`
       + `<button class="btn btn-blue sm" data-act="accept" data-id="${it.id}">✓ Chấp nhận</button><button class="btn btn-outline sm cw-del" data-act="reject" data-id="${it.id}">✗ Bỏ</button>`;
   } else if (kind === 'manual') {
-    const f = safeUrl(it.file_url);
-    body = `<div class="cw-it-n">Web không cho máy tải file tự động. Mở bài, tải file <b>PDF</b> về máy rồi chọn file đó ở đây.</div>`;
-    btn = (link ? `<a class="btn btn-outline sm" href="${esc(link)}" target="_blank" rel="noopener noreferrer">↗ Mở bài</a>` : '')
-      + (f && f !== link ? `<a class="btn btn-outline sm" href="${esc(f)}" target="_blank" rel="noopener noreferrer">↗ Mở file</a>` : '')
-      + `<label class="btn btn-blue sm cw-up">📄 Chọn file đã tải<input type="file" accept=".pdf,application/pdf,image/png,image/jpeg" data-up="${it.id}" hidden></label>`
-      + `<button class="btn btn-outline sm cw-del" data-act="del" data-id="${it.id}">Xóa</button>`;
+    body = `<div class="cw-it-n">Web không cho máy tải file tự động. Bấm <b>⬇ Tải file</b> (lưu file PDF về máy), rồi bấm <b>📄 Chọn file đã tải</b> — hoặc kéo thả file vào ô này.</div>`;
+    btn = manualBtns(it) + `<button class="btn btn-outline sm cw-del" data-act="del" data-id="${it.id}">Xóa</button>`;
   } else if (kind === 'failed') {
     body = `<div class="cw-it-n cw-err">${esc(it.error || 'Lỗi không rõ')}</div>`;
     btn = `<button class="btn btn-outline sm" data-act="retry" data-id="${it.id}">↻ Thử lại</button><button class="btn btn-outline sm cw-del" data-act="del" data-id="${it.id}">Xóa</button>`;
@@ -160,7 +164,7 @@ function itemCard(it, kind) {
     body = it.error ? `<div class="cw-it-n">${esc(it.error)}</div>` : '';
     btn = `<button class="btn btn-outline sm cw-del" data-act="del" data-id="${it.id}">Xóa (để cào lại)</button>`;
   }
-  return `<div class="cw-it" data-row="${it.id}">${head}${body}${btn ? `<div class="cw-it-b">${btn}</div>` : ''}</div>`;
+  return `<div class="cw-it" data-row="${it.id}"${kind === 'manual' ? ` data-drop="${it.id}"` : ''}>${head}${body}${btn ? `<div class="cw-it-b">${btn}</div>` : ''}</div>`;
 }
 function drawLists() {
   const box = root.querySelector('#cw-lists'); if (!box) return;
@@ -195,13 +199,13 @@ async function runAll() {
   try {
     log(`🕸 Đang quét nguồn: ${sel.subject} · khối ${sel.grade} · ${catName(sel.cat)}...`);
     const r = await api.post('/api/crawl/scan', {subject: sel.subject, grade: sel.grade, cat: sel.cat, limit: sel.limit});
-    (r.notes || []).forEach(n => log('⚠ ' + n, 'warn'));
+    (r.notes || []).filter(n => !MANUAL_NOTE.test(n)).forEach(n => log('⚠ ' + n, 'warn'));
     log(`Đã quét ${r.scanned_pages || 0} trang, tìm thấy ${r.new || 0} đề mới.`, r.new ? 'ok' : '');
     await loadItems();
     const todo = items.filter(x => x.status === 'found' && x.subject === sel.subject && String(x.grade) === String(sel.grade) && x.cat === sel.cat);
     if (!todo.length) log('Không có đề mới để import tự động. Có thể các đề đã được cào trước đó, nguồn chưa có đề mới, hoặc đề nằm ở mục “Cần tải tay”.');
     await processAll(todo, log, stats);
-    logManual(r.items, log);
+    logManual(r.items, log, logBox);
     if (r.more) log('ℹ Còn trang nguồn chưa quét hết — bấm “Cào đề mới” lần nữa để lấy tiếp.', 'warn');
     log(`Xong: ${stats.ok} đề vào hàng chờ duyệt${stats.fail ? `, ${stats.fail} lỗi` : ''}${stats.dup ? `, ${stats.dup} trùng` : ''}.`, stats.ok ? 'ok' : 'warn');
   } catch (e) { log('✗ ' + errMsg(e), 'err'); toast(errMsg(e)); }
@@ -219,9 +223,18 @@ async function processAll(todo, log, stats) {
     const res = await pipeline(todo[i], log); stats[res]++;
   }
 }
-function logManual(list, log) {
-  const n = (list || []).filter(x => x.status === 'manual').length;
-  if (n) log(`📎 ${n} đề cần bạn tải tay (web không cho máy tải file) — xem mục “Cần tải tay” bên dưới.`, 'warn');
+const MANUAL_NOTE = /không cho máy tải file đề tự động/;
+function logManual(list, log, box) {
+  const ms = (list || []).filter(x => x.status === 'manual');
+  if (!ms.length) return;
+  log(`📎 ${ms.length} đề web không cho máy tải tự động — bấm ⬇ Tải file, lưu về máy rồi bấm 📄 Chọn file đã tải:`, 'warn');
+  ms.forEach(it => {
+    const it2 = byId(it.id) || it, d = document.createElement('div');
+    d.className = 'warn cw-mrow';
+    d.innerHTML = `<span>• ${esc(it2.title || '(không tên)')}</span> ${manualBtns(it2)}`;
+    box.append(d);
+  });
+  box.scrollTop = box.scrollHeight;
 }
 async function runLinks() {
   if (busy) return;
@@ -239,12 +252,12 @@ async function runLinks() {
   try {
     log(`🔗 Đang đọc ${urls.length} link → ${sel.subject} · khối ${sel.grade} · ${catName(sel.cat)}...`);
     const r = await api.post('/api/crawl/add', {subject: sel.subject, grade: sel.grade, cat: sel.cat, urls});
-    (r.notes || []).forEach(n => log('⚠ ' + n, 'warn'));
+    (r.notes || []).filter(n => !MANUAL_NOTE.test(n)).forEach(n => log('⚠ ' + n, 'warn'));
     log(`Tìm thấy ${r.new || 0} đề.`, r.new ? 'ok' : '');
     const ids = new Set((r.items || []).map(x => x.id));
     await loadItems();
     await processAll(items.filter(x => ids.has(x.id) && x.status === 'found'), log, stats);
-    logManual(r.items, log);
+    logManual(r.items, log, logBox);
     if (stats.ok) ta.value = '';
     log(`Xong: ${stats.ok} đề vào hàng chờ duyệt${stats.fail ? `, ${stats.fail} lỗi` : ''}${stats.dup ? `, ${stats.dup} trùng` : ''}.`, stats.ok ? 'ok' : 'warn');
   } catch (e) { log('✗ ' + errMsg(e), 'err'); toast(errMsg(e)); }
@@ -254,6 +267,15 @@ async function runLinks() {
 async function onUpload(ev) {
   const inp = ev.target; if (!inp || !inp.matches || !inp.matches('input[data-up]')) return;
   const it = byId(inp.dataset.up), file = inp.files && inp.files[0]; inp.value = '';
+  return uploadFor(it, file);
+}
+function onDrag(ev) {
+  const card = ev.target.closest && ev.target.closest('[data-drop]'); if (!card) return;
+  ev.preventDefault();
+  card.classList.toggle('cw-over', ev.type === 'dragover');
+  if (ev.type === 'drop') { const f = ev.dataTransfer && ev.dataTransfer.files[0]; uploadFor(byId(card.dataset.drop), f); }
+}
+async function uploadFor(it, file) {
   if (!it || !file) return;
   if (!/\.(pdf|png|jpe?g)$/i.test(file.name)) return toast('Hãy chọn file PDF (hoặc ảnh PNG/JPG). File Word: tải bản PDF trên trang đề.');
   if (busy) return toast('Đang có lượt cào chạy — hãy chờ xong');
