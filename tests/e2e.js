@@ -191,7 +191,21 @@ process.on('exit', cleanup);
     const xv = await ev("(() => { const t = document.querySelector('.lb-modal').innerText; return {banner: /Đang xem[\\s\\S]*Đề 1/.test(t), has1: /Đề1 TN một/.test(t), has2: /Đề2 TN một/.test(t), checked: document.querySelector('[data-ex=\"ex-1\"]') ? document.querySelector('[data-ex=\"ex-1\"]').checked : null}; })()");
     check('“Xem / sửa” đề 1: hiện đúng các câu của đề 1 (không lẫn đề 2) và không tự tick đề', xv.banner && xv.has1 && !xv.has2 && xv.checked === false, JSON.stringify(xv));
     await ev('document.querySelectorAll(".lb-overlay").forEach(e => e.remove())');
-    await ev("document.querySelector('[data-ex=\"ex-1\"]').click()"); await sleep(300);
+    // tick 2 đề (mặc định “Trộn câu”): phần Cấu trúc câu hỏi đếm và lấy câu từ đúng 2 đề này, trộn thành nhiều mã đề
+    await ev("document.querySelector('[data-ex=\"ex-1\"]').click()"); await sleep(200);
+    await ev("document.querySelector('[data-ex=\"ex-2\"]').click()"); await sleep(300);
+    const mixAv = await ev("(() => ({mcq: document.querySelector('[data-avail=mcq]').textContent, tf: document.querySelector('[data-avail=tf]').textContent, sum: document.getElementById('bank-summary').innerText, topicHidden: document.getElementById('topic-card').hidden}))()");
+    check('trộn 2 đề đã tick: “Có trong đề đã tick” đếm đúng 4 TN, 1 Đ/S; ẩn chọn chuyên đề', /: 4$/.test(mixAv.mcq) && /: 1$/.test(mixAv.tf) && /2 đề đã tick[\s\S]*6 câu/.test(mixAv.sum) && mixAv.topicHidden, JSON.stringify(mixAv));
+    await setv('[data-count=mcq]', '3'); await setv('[data-count=tf]', '1'); await setv('[data-count=short]', '1'); await setv('[data-count=essay]', '0'); await setv('#cfg-exam-count', '2');
+    await ev("document.querySelector('[data-act=gen]').click()");
+    await waitFor("document.querySelectorAll('.lb-exam .lb-q').length>0", 10, 'xem trước đề trộn');
+    const mixPv = await ev("(() => ({tabs: document.querySelectorAll('.lb-tabs button').length, n: document.querySelectorAll('.lb-exam .lb-q').length, txt: [...document.querySelectorAll('.lb-exam .lb-q')].map(e => e.innerText.slice(0, 200)).join(' | ')}))()");
+    const mixQs = mixPv.txt.split(' | ');
+    check('trộn 2 đề: 2 mã đề, mỗi mã 5 câu, mọi câu lấy từ Đề 1/Đề 2 và có câu của cả hai đề', mixPv.tabs === 2 && mixPv.n === 5 && mixQs.every(t => /Đề[12] /.test(t)) && /Đề1 /.test(mixPv.txt) && /Đề2 /.test(mixPv.txt), JSON.stringify(mixPv));
+    await ev('document.querySelectorAll(".lb-overlay").forEach(e => e.remove())');
+    // chuyển sang “Giữ nguyên từng đề”, chỉ để Đề 1
+    await ev("document.querySelector('[data-ex=\"ex-2\"]').click()"); await sleep(200);
+    await ev("document.querySelector('input[name=ex-mode][value=whole]').click()"); await sleep(300);
     await ev("document.querySelector('[data-act=gen]').click()");
     await waitFor("document.querySelectorAll('.lb-exam .lb-q').length>0", 10, 'xem trước nguyên đề');
     check('lấy nguyên Đề 1: 1 mã đề, đủ 4 câu đúng thứ tự TN → Đ/S → TLN', await ev("document.querySelectorAll('.lb-tabs button').length") <= 1 && await ev("document.querySelectorAll('.lb-exam .lb-q').length") === 4 && /Đề1 TN một[\s\S]*Đề1 TN hai[\s\S]*Đề1 ĐS một[\s\S]*Đề1 TLN một/.test(await ev("document.querySelector('.lb-exam').innerText")));

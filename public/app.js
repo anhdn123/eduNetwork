@@ -1877,7 +1877,8 @@ const SUBJECTS = ['Toán'];
 const GRADES = ['6', '7', '8', '9', '10', '11', '12'];
 const topicsFor = (s, g) => (TOPICS_CATALOG[s] && TOPICS_CATALOG[s][g]) || [];
 // Câu khớp môn/khối đang chọn (câu chưa gắn nhãn cũ vẫn được dùng); nếu chọn chuyên đề thì chỉ lấy các chuyên đề đó (chọn được nhiều)
-const bankPool = c => (S.bank || []).filter(q => (!q.subject || q.subject === c.subject) && (!q.grade || q.grade === c.grade) && (!c.bankTopics || !c.bankTopics.length || c.bankTopics.includes(q.topic || '')));
+// Tick đề thi đã import (chế độ trộn): chỉ lấy câu của các đề đó làm ngân hàng, bỏ qua bộ lọc chuyên đề
+const bankPool = c => c.examIds && c.examIds.length && !c.examWhole ? (S.bank || []).filter(q => c.examIds.includes(q.examId)) : (S.bank || []).filter(q => (!q.subject || q.subject === c.subject) && (!q.grade || q.grade === c.grade) && (!c.bankTopics || !c.bankTopics.length || c.bankTopics.includes(q.topic || '')));
 const TOPIC_NONE = '— Không gắn chuyên đề —', TOPIC_CUSTOM = '➕ Khác (nhập tay)';
 function labelForm(v, id, compact) {
   const tps = topicsFor(v.subject, v.grade), list = (!v.topic || tps.includes(v.topic)) ? tps : [v.topic, ...tps];
@@ -2435,14 +2436,15 @@ function buildSmartOfflineExam(c, seed) {
   const bank = c.useBank ? bankPool(c) : [];
 
   if (c.useBank) {
-    if (!bank.length) warn.push(`Ngân hàng chưa có câu nào cho ${s} khối ${g}${c.bankTopics && c.bankTopics.length ? ' · ' + c.bankTopics.join(', ') : ''} — hãy import đề đúng môn/khối hoặc sửa nhãn trong “Quản lý & sửa đáp án”`);
+    if (!bank.length && c.examIds && c.examIds.length && !c.examWhole) warn.push('Các đề đã tick chưa có câu hỏi nào');
+    else if (!bank.length) warn.push(`Ngân hàng chưa có câu nào cho ${s} khối ${g}${c.bankTopics && c.bankTopics.length ? ' · ' + c.bankTopics.join(', ') : ''} — hãy import đề đúng môn/khối hoặc sửa nhãn trong “Quản lý & sửa đáp án”`);
     const lvMode = !!(c.matrix && matTotal(c.matrix));
     if (lvMode) out.push(...pickLeveled(bank, c.matrix, r, warn));
     want.filter(t => !(lvMode && MTYPES.includes(t))).forEach(t => {
       const pool = bank.filter(q => q.t === t), ok = pool.filter(hasAns), bad = pool.filter(q => !hasAns(q));
       let pick = sampleN(ok, counts[t], r);
       if (pick.length < counts[t]) pick = pick.concat(sampleN(bad, counts[t] - pick.length, r));
-      if (pick.length < counts[t]) warn.push(`Ngân hàng chỉ có ${pick.length}/${counts[t]} câu ${TYN[t]}`);
+      if (pick.length < counts[t]) warn.push(`${c.examIds && c.examIds.length && !c.examWhole ? 'Các đề đã tick' : 'Ngân hàng'} chỉ có ${pick.length}/${counts[t]} câu ${TYN[t]}`);
       out.push(...pick.map(q => ({...q})));
     });
   } else if (s === 'Toán' && g === '9' && (c.topic || '').includes('Hệ')) {
@@ -2668,26 +2670,32 @@ function initBuilder() {
     if (on) { const bank = bankPool(cfg()); $$('[data-lav]').forEach(el => { const [t, lv] = el.dataset.lav.split(':'); el.textContent = 'có ' + bank.filter(q => q.t === t && lvOf(q) === +lv).length; }); }
   };
   const selTopics = new Set(), selExams = new Set();
+  let exWhole = false;   // false: trộn câu các đề đã tick thành ngân hàng; true: giữ nguyên từng đề (mỗi đề một mã đề)
   const renderBank = () => {
     const bank = S.bank || [], cnt = t => bank.filter(q => q.t === t).length, noans = bank.filter(q => !hasAns(q)).length;
     const sum = $('#bank-summary');
     const st = $('#bank-stats');
     if (st) st.innerHTML = `<div class="cfg-stat main"><b>${bank.length.toLocaleString('vi-VN')} câu</b><span>tổng số trong ngân hàng</span></div>` + [['mcq', 'Trắc nghiệm'], ['tf', 'Đúng / sai'], ['short', 'Trả lời ngắn'], ['essay', 'Tự luận']].map(([t, n]) => `<div class="cfg-stat"><b>${cnt(t).toLocaleString('vi-VN')}</b><span>${n}</span></div>`).join('');
     if (sum) sum.innerHTML = bank.length ? (noans ? `<span style="color:#b91c1c">${noans} câu chưa có đáp án</span>` : 'Ngân hàng đã có đáp án đầy đủ') : 'Chưa có câu hỏi nào. Bấm “Import đề mới” để nạp đề (nhiều file, hàng trăm câu đều được).';
-    const use = $('#cfg-use-bank') && $('#cfg-use-bank').checked && bank.length;
     const cc = cfg(), pool = bankPool(cc), pcnt = t => pool.filter(q => q.t === t).length;
-    if (sum && bank.length) sum.innerHTML = `✓ Phù hợp <b>${esc(cc.subject)} khối ${esc(cc.grade)}${cc.bankTopics.length ? ' · ' + cc.bankTopics.length + ' chuyên đề' : ''}</b> · ${pool.length.toLocaleString('vi-VN')} câu` + (noans ? ` <span class="cfg-warn">· ${noans} câu chưa có đáp án</span>` : '');
-    $$('[data-avail]').forEach(el => { el.textContent = use ? 'Phù hợp: ' + pcnt(el.dataset.avail) : ''; });
+    const mix = !!(cc.examIds.length && !cc.examWhole), whole = !!(cc.examIds.length && cc.examWhole);
+    const use = mix || ($('#cfg-use-bank') && $('#cfg-use-bank').checked && bank.length);
+    const pmiss = pool.filter(q => !hasAns(q)).length;
+    if (sum && mix) sum.innerHTML = `✓ Đang trộn câu từ <b>${cc.examIds.length} đề đã tick</b> · ${pool.length.toLocaleString('vi-VN')} câu` + (pmiss ? ` <span class="cfg-warn">· ${pmiss} câu chưa có đáp án</span>` : '');
+    else if (sum && whole) sum.innerHTML = `✓ Giữ nguyên <b>${cc.examIds.length} đề đã tick</b> — mỗi đề một mã đề`;
+    else if (sum && bank.length) sum.innerHTML = `✓ Phù hợp <b>${esc(cc.subject)} khối ${esc(cc.grade)}${cc.bankTopics.length ? ' · ' + cc.bankTopics.length + ' chuyên đề' : ''}</b> · ${pool.length.toLocaleString('vi-VN')} câu` + (noans ? ` <span class="cfg-warn">· ${noans} câu chưa có đáp án</span>` : '');
+    $$('[data-avail]').forEach(el => { el.textContent = whole ? '' : mix ? 'Có trong đề đã tick: ' + pcnt(el.dataset.avail) : use ? 'Phù hợp: ' + pcnt(el.dataset.avail) : ''; });
+    const sc = $('#struct-card'); if (sc) sc.classList.toggle('cfg-off', whole);
     // danh sách chuyên đề có trong ngân hàng (theo Môn + Khối đang chọn) để tick chọn nhiều
-    const tc = new Map(); bankPool({...cc, bankTopics: []}).forEach(q => { const k = q.topic || ''; tc.set(k, (tc.get(k) || 0) + 1); });
+    const tc = new Map(); bankPool({...cc, bankTopics: [], examIds: []}).forEach(q => { const k = q.topic || ''; tc.set(k, (tc.get(k) || 0) + 1); });
     [...selTopics].forEach(t => { if (!tc.has(t)) selTopics.delete(t); });
     const tp = $('#topic-picks');
     if (tp) {
-      const tcard = $('#topic-card'); if (tcard) tcard.hidden = !(use && tc.size);
+      const tcard = $('#topic-card'); if (tcard) tcard.hidden = !(use && tc.size) || mix || whole;
       tp.innerHTML = use && tc.size ? `<div class="cfg-head"><span class="cfg-ico">☑</span><div><h3>Chọn chuyên đề lấy câu hỏi</h3><p>Tick nhiều chuyên đề cùng lúc; bỏ trống nghĩa là lấy tất cả câu hỏi trong ngân hàng</p></div></div><div class="pick-grid">${[...tc].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([t, n]) => `<label class="pick${selTopics.has(t) ? ' on' : ''}"><input type="checkbox" data-tp="${esc(t)}" ${selTopics.has(t) ? 'checked' : ''}><span class="pick-name">${esc(t || '(Chưa gắn chuyên đề)')}</span><span class="pick-n">${n}</span><button type="button" class="pick-link" data-tpview="${esc(t)}" title="Xem chi tiết từng câu của chuyên đề này và sửa đáp án, dạng câu, lời giải">Xem / sửa</button></label>`).join('')}</div>` : '';
       $$('[data-tpview]', tp).forEach(btn => btn.onclick = e => {   // xem / sửa chi tiết các câu của chuyên đề (theo Môn + Khối đang chọn) ngay trong màn quản lý ngân hàng
         e.preventDefault(); e.stopPropagation();
-        const t = btn.dataset.tpview, ids = bankPool({...cfg(), bankTopics: []}).filter(q => (q.topic || '') === t).map(q => q.id);
+        const t = btn.dataset.tpview, ids = bankPool({...cfg(), bankTopics: [], examIds: []}).filter(q => (q.topic || '') === t).map(q => q.id);
         openBankManager(renderBank, {ids, title: `chuyên đề “${t || 'Chưa gắn chuyên đề'}” · ${cfg().subject} khối ${cfg().grade}`});
       });
       $$('[data-tp]', tp).forEach(cb => cb.onchange = () => { if (cb.checked) selTopics.add(cb.dataset.tp); else selTopics.delete(cb.dataset.tp); renderBank(); });
@@ -2700,8 +2708,9 @@ function initBuilder() {
     if (xp) {
       const cats = new Map(); ex.forEach(e => (cats.get(e.cat) || cats.set(e.cat, []).get(e.cat)).push(e));
       const xcard = $('#exam-card'); if (xcard) xcard.hidden = !ex.size;
-      xp.innerHTML = ex.size ? `<div class="cfg-head"><span class="cfg-ico folder">📁</span><div><h3>Đề thi đã import</h3><p>Tick đề để lấy nguyên đề — mỗi đề tạo thành một mã đề, bỏ qua số câu ở phần chuyên đề</p></div></div>${[...cats].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([cat, es]) => `<div class="pick-cat">${esc(cat)}</div><div class="pick-grid">${es.sort((a, b) => a.no - b.no).map(e => `<label class="pick${selExams.has(e.id) ? ' on' : ''}"><input type="checkbox" data-ex="${esc(e.id)}" ${selExams.has(e.id) ? 'checked' : ''}><span class="pick-name">${esc(e.name)}</span><span class="pick-n">${e.n} câu</span>${e.miss ? `<span class="pick-miss" title="Số câu chưa có đáp án">${e.miss} thiếu ĐA</span>` : ''}<button type="button" class="pick-link" data-exview="${esc(e.id)}" title="Xem chi tiết từng câu của đề này và sửa đáp án, dạng câu, lời giải">Xem / sửa</button></label>`).join('')}</div>`).join('')}` : '';
+      xp.innerHTML = ex.size ? `<div class="cfg-head"><span class="cfg-ico folder">📁</span><div><h3>Đề thi đã import</h3><p>Tick một hoặc nhiều đề để dùng làm nguồn câu hỏi</p></div></div><div class="ex-mode" role="radiogroup" aria-label="Cách dùng đề đã tick"><label class="${exWhole ? '' : 'on'}"><input type="radio" name="ex-mode" value="mix" ${exWhole ? '' : 'checked'}><span><b>Trộn câu các đề đã tick</b><small>Gộp câu của các đề thành ngân hàng; số câu, mức độ và số mã đề theo phần “Cấu trúc câu hỏi” bên dưới</small></span></label><label class="${exWhole ? 'on' : ''}"><input type="radio" name="ex-mode" value="whole" ${exWhole ? 'checked' : ''}><span><b>Giữ nguyên từng đề</b><small>Mỗi đề thành một mã đề, đúng thứ tự và số câu như đề gốc</small></span></label></div>${[...cats].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([cat, es]) => `<div class="pick-cat">${esc(cat)}</div><div class="pick-grid">${es.sort((a, b) => a.no - b.no).map(e => `<label class="pick${selExams.has(e.id) ? ' on' : ''}"><input type="checkbox" data-ex="${esc(e.id)}" ${selExams.has(e.id) ? 'checked' : ''}><span class="pick-name">${esc(e.name)}</span><span class="pick-n">${e.n} câu</span>${e.miss ? `<span class="pick-miss" title="Số câu chưa có đáp án">${e.miss} thiếu ĐA</span>` : ''}<button type="button" class="pick-link" data-exview="${esc(e.id)}" title="Xem chi tiết từng câu của đề này và sửa đáp án, dạng câu, lời giải">Xem / sửa</button></label>`).join('')}</div>`).join('')}` : '';
       $$('[data-exview]', xp).forEach(btn => btn.onclick = e => { e.preventDefault(); e.stopPropagation(); openBankManager(renderBank, {exam: btn.dataset.exview}); });   // xem / sửa chi tiết ngay trong màn quản lý ngân hàng
+      $$('input[name=ex-mode]', xp).forEach(r => r.onchange = () => { if (r.checked) exWhole = r.value === 'whole'; renderBank(); });
       $$('[data-ex]', xp).forEach(cb => cb.onchange = () => { if (cb.checked) selExams.add(cb.dataset.ex); else selExams.delete(cb.dataset.ex); renderBank(); });
     }
     if (sum && legacyCount()) {
@@ -2730,9 +2739,10 @@ function initBuilder() {
     counts: getCounts(),
     matrix: getMatrix(),
     n: Object.values(getCounts()).reduce((a, b) => a + b, 0),
-    useBank: $('#cfg-use-bank') ? ($('#cfg-use-bank').checked && !!(S.bank || []).length) : false,
+    useBank: selExams.size && !exWhole ? true : $('#cfg-use-bank') ? ($('#cfg-use-bank').checked && !!(S.bank || []).length) : false,
     bankTopics: [...selTopics],
     examIds: [...selExams],
+    examWhole: exWhole && selExams.size > 0,
     sl: +($('.range') ? $('.range').value : 35),
     types: ORD.filter(t => getCounts()[t] > 0),
     useAi: $('#cfg-use-ai') ? $('#cfg-use-ai').checked : false
@@ -2742,7 +2752,7 @@ function initBuilder() {
 
   // Xem trước, duyệt và phân phối nhiều mã đề (Rule-Based mặc định siêu tốc)
   async function preview(c, autoprint) {
-    const examMode = !!(c.examIds && c.examIds.length);
+    const examMode = !!(c.examIds && c.examIds.length && c.examWhole);
     if (!c.types.length && !examMode) return toast('Hãy nhập số câu cho ít nhất một dạng câu hỏi');
     const seed = Date.now() % 1e6;
 
@@ -2780,7 +2790,9 @@ function initBuilder() {
 
     const draw = () => {
       const curExam = variations[curIdx];
-      const sourceDesc = c.useBank
+      const sourceDesc = c.examIds && c.examIds.length
+        ? (c.examWhole ? `Giữ nguyên ${c.examIds.length} đề thi đã import` : `Trộn câu từ ${c.examIds.length} đề thi đã import (${bankPool(c).length} câu)`)
+        : c.useBank
         ? `Ngân hàng của bạn (${bankPool(c).length}/${(S.bank || []).length} câu phù hợp ${esc(c.subject)} khối ${esc(c.grade)}${c.bankTopics && c.bankTopics.length ? ' · ' + c.bankTopics.length + ' chuyên đề' : ''})`
         : `Ngân hàng chuẩn GDPT (${esc(c.subject)} Lớp ${esc(c.grade)})`;
 

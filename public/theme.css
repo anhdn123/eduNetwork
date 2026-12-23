@@ -168,7 +168,15 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .pick-link{flex:none;border:0;background:none;color:#2a2b86;font-size:12px;font-weight:700;cursor:pointer;padding:2px 4px;font-family:inherit}
 .pick-link:hover{text-decoration:underline}
 .pick-cat{margin:14px 0 8px;font-size:11px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:#b45309}
-@media(max-width:760px){.cfg-fields,.pick-grid{grid-template-columns:1fr}.cfg-stats{grid-template-columns:1fr 1fr}.cfg-stat.main{grid-column:1/-1}}
+.ex-mode{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 6px}
+.ex-mode label{display:flex;gap:8px;align-items:flex-start;padding:9px 12px;border:1px solid #e5e7ef;border-radius:10px;background:#fff;cursor:pointer;font-size:12px;color:#1e293b;min-width:0}
+.ex-mode label.on{border-color:#2a2b86;background:#f5f6ff}
+.ex-mode input{margin-top:2px;accent-color:#2a2b86}
+.ex-mode span{min-width:0}
+.ex-mode b{display:block}
+.ex-mode small{display:block;color:#64748b;font-size:11px;line-height:1.35;margin-top:2px}
+.cfg-card.cfg-off #count-grid,.cfg-card.cfg-off #wrap-exam-count,.cfg-card.cfg-off #wrap-exam-mode{opacity:.45;pointer-events:none}
+@media(max-width:760px){.ex-mode{grid-template-columns:1fr}.cfg-fields,.pick-grid{grid-template-columns:1fr}.cfg-stats{grid-template-columns:1fr 1fr}.cfg-stat.main{grid-column:1/-1}}
 
 /* Bài đăng: chọn nhiều ảnh / tệp và album ảnh */
 .pf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-bottom:8px}
@@ -1242,6 +1250,9 @@ html[data-theme=dark] .about-v5 .last span,html[data-theme=dark] .profile-flow s
 :where(html[data-theme=dark]) .pick-miss{color:#ea7171}
 :where(html[data-theme=dark]) .pick-link{color:var(--accent-ink,#c7c9ff)}
 :where(html[data-theme=dark]) .pick-cat{color:#ecad7d}
+:where(html[data-theme=dark]) .ex-mode label{background:#171a2b;color:#c4cfe1;border-color:#3a425f}
+:where(html[data-theme=dark]) .ex-mode label.on{background:#141734}
+:where(html[data-theme=dark]) .ex-mode small{color:#97a3b4}
 :where(html[data-theme=dark]) .pf-tile{background:#152432;border-color:#344965}
 :where(html[data-theme=dark]) .pf-doc{color:var(--accent-ink,#c7c9ff)}
 :where(html[data-theme=dark]) .pf-add{background:#141734;color:var(--accent-ink,#c7c9ff)}
