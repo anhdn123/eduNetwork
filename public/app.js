@@ -3126,7 +3126,8 @@ async function openAssign(title, variations, c) {
 
 /* ---------- Kho đề: form dùng chung (trang tạo đề và tab Kho đề ở manage.html) ---------- */
 const libLocal = ts => { if (!ts) return ''; const d = new Date(ts * 1000), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
-// opts: {heading, item (khi sửa), title, sections: [..], save: async payload => {...}, submitLabel}
+// opts: {heading, item (khi sửa), title, section, sections: [..], save: async payload => {...}, submitLabel,
+//        split: {n, on, names} — có nhiều mã đề: cho chọn đưa mỗi mã đề thành một mục riêng (payload.split)}
 async function libForm(opts) {
   const it = opts.item || {};
   let classes;
@@ -3139,25 +3140,29 @@ async function libForm(opts) {
     <label class="lb-field"><span>TÊN ĐỀ</span><input id="lf-t" maxlength="150" value="${esc(it.title || opts.title || '')}"></label>
     <div class="lb-row" style="align-items:flex-end">
       <label class="lb-field" style="width:110px"><span>KHỐI</span><select id="lf-g"><option value="">—</option>${[6, 7, 8, 9, 10, 11, 12].map(g => `<option value="${g}" ${grade === String(g) ? 'selected' : ''}>Khối ${g}</option>`).join('')}</select></label>
-      <label class="lb-field" style="flex:1;min-width:180px"><span>NHÓM HIỂN THỊ</span><input id="lf-s" list="lf-sl" maxlength="60" value="${esc(it.section != null ? it.section : 'Kiểm tra định kỳ')}"><datalist id="lf-sl">${secs.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist></label>
+      <label class="lb-field" style="flex:1;min-width:180px"><span>NHÓM HIỂN THỊ</span><input id="lf-s" list="lf-sl" maxlength="60" value="${esc(it.section != null ? it.section : opts.section || 'Kiểm tra định kỳ')}"><datalist id="lf-sl">${secs.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist></label>
       <label class="lb-field" style="width:150px"><span>PHÚT (0 = KHÔNG GIỚI HẠN)</span><input id="lf-d" type="number" min="0" max="300" value="${it.duration_min != null ? it.duration_min : 45}"></label></div>
     <div class="lb-row" style="align-items:flex-end">
       <label class="lb-field" style="flex:1;min-width:190px"><span>MỞ LÚC (TRỐNG = MỞ NGAY)</span><input id="lf-o" type="datetime-local" value="${libLocal(it.open_at)}"></label>
       <label class="lb-field" style="flex:1;min-width:190px"><span>ĐÓNG LÚC (TRỐNG = KHÔNG ĐÓNG)</span><input id="lf-c" type="datetime-local" value="${libLocal(it.close_at)}"></label></div>
+    ${opts.split ? `<label class="lf-split"><input type="checkbox" id="lf-sp" ${opts.split.on ? 'checked' : ''}><span><b>Đưa mỗi đề thành một mục riêng trong kho (${opts.split.n} mục)</b><small>${opts.split.names ? 'Tên mỗi mục lấy theo tên từng đề; ô “Tên đề” ở trên không dùng.' : 'Tên mỗi mục = “Tên đề” + mã đề.'} Bỏ chọn để gộp thành một mục, mỗi học sinh nhận ngẫu nhiên một mã đề.</small></span></label>` : ''}
     <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0 10px"><input type="checkbox" id="lf-a" ${it.show_answers === 0 || it.show_answers === false ? '' : 'checked'} style="margin-top:3px"><span>Cho xem đáp án & lời giải sau khi nộp</span></label>
     <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0 10px"><input type="checkbox" id="lf-lb" ${it.leaderboard === 0 || it.leaderboard === false ? '' : 'checked'} style="margin-top:3px"><span>Hiện bảng xếp hạng cho học sinh (họ tên, lớp, điểm)</span></label>
     <div style="font-size:12px;font-weight:700;margin-bottom:4px">LỚP ĐƯỢC XEM ĐỀ NÀY</div>
     <div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-bottom:10px">${classes.map(k => `<label style="display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0"><input type="checkbox" data-lc="${k.id}" ${sel.has(k.id) ? 'checked' : ''}> ${esc(k.name)} <small style="color:#667085">· ${k.students} học sinh</small></label>`).join('')}</div>
     <div class="lb-note">Học sinh của các lớp đã chọn thấy đề ở tab <b>Kho đề</b>, làm bao nhiêu lần cũng được; lượt làm không được cộng điểm thưởng.</div>
     <button class="btn btn-blue" id="lf-go">${esc(opts.submitLabel || '✓ Lưu')}</button>`);
+  const spOn = () => !!($('#lf-sp', m.b) && $('#lf-sp', m.b).checked);
+  const syncSp = () => { const t = $('#lf-t', m.b); if (t && opts.split && opts.split.names) t.closest('.lb-field').style.display = spOn() ? 'none' : ''; };
+  if ($('#lf-sp', m.b)) { $('#lf-sp', m.b).onchange = syncSp; syncSp(); }
   $('#lf-go', m.b).onclick = async () => {
-    const title = $('#lf-t', m.b).value.trim(); if (!title) return toast('Hãy nhập tên đề');
+    const title = $('#lf-t', m.b).value.trim(); if (!title && !(spOn() && opts.split.names)) return toast('Hãy nhập tên đề');
     const class_ids = $$('[data-lc]:checked', m.b).map(x => +x.dataset.lc);
     if (!class_ids.length) return toast('Hãy chọn ít nhất một lớp');
     const ep = id => { const v = $(id, m.b).value; return v ? Math.floor(new Date(v).getTime() / 1000) : null; };
     const open_at = ep('#lf-o'), close_at = ep('#lf-c');
     if (open_at && close_at && close_at <= open_at) return toast('Giờ đóng phải sau giờ mở');
-    const payload = {title, grade: $('#lf-g', m.b).value, section: $('#lf-s', m.b).value.trim(), duration_min: Math.max(0, Math.min(300, Math.floor(+$('#lf-d', m.b).value) || 0)), open_at, close_at, show_answers: $('#lf-a', m.b).checked, leaderboard: $('#lf-lb', m.b).checked, class_ids};
+    const payload = {title, grade: $('#lf-g', m.b).value, section: $('#lf-s', m.b).value.trim(), duration_min: Math.max(0, Math.min(300, Math.floor(+$('#lf-d', m.b).value) || 0)), open_at, close_at, show_answers: $('#lf-a', m.b).checked, leaderboard: $('#lf-lb', m.b).checked, class_ids, split: spOn()};
     const btn = $('#lf-go', m.b); btn.disabled = true;
     try { await opts.save(payload); m.close(); } catch (e) { btn.disabled = false; toast(e.message); }
   };
@@ -3166,11 +3171,29 @@ async function libForm(opts) {
 async function openLibraryForm(title, variations, c) {
   let sections = [];
   try { sections = (await LB.api.get('/api/library')).items.map(x => x.section); } catch (e) { /* không có gợi ý nhóm */ }
-  return libForm({title, sections, grade: /^(6|7|8|9|10|11|12)$/.test(String(c.grade || '')) ? String(c.grade) : '', submitLabel: '📚 Đưa vào kho đề', save: async p => {
+  // lấy nguyên nhiều đề đã import: mặc định mỗi đề một mục trong kho, tên theo đề; nhóm hiển thị theo loại đề nếu các đề cùng loại
+  const whole = !!c.examWhole, cats = whole ? [...new Set(variations.map(v => v.questions[0] && v.questions[0].examCat).filter(Boolean))] : [];
+  const split = variations.length > 1 ? {n: variations.length, on: whole, names: whole} : null;
+  const pack = v => ({code: v.code, name: v.name, desc: v.desc, questions: v.questions});
+  const posted = new Set();
+  return libForm({title, sections, section: cats.length === 1 ? cats[0] : '', split, grade: /^(6|7|8|9|10|11|12)$/.test(String(c.grade || '')) ? String(c.grade) : '', submitLabel: '📚 Đưa vào kho đề', save: async p => {
     const unverified = variations.reduce((n, v) => n + v.questions.filter(q => q.aiAns).length, 0);
     if (unverified && !confirm(`${unverified} câu trong đề này có đáp án do AI giải mà bạn CHƯA xác nhận. Học sinh sẽ bị chấm theo đáp án đó.\n\nVẫn đưa vào kho?`)) throw new Error('Đã hủy');
-    await LB.api.post('/api/library', {...p, exam: {title: p.title, subject: c.subject, grade: c.grade, topic: c.topic, variations: variations.map(v => ({code: v.code, name: v.name, desc: v.desc, questions: v.questions}))}});
-    toast('Đã đưa vào kho đề. Xem và quản lý tại manage.html#library (trang Quản lý, tab Kho đề)');
+    const {split: sp, ...base} = p;
+    if (!sp) {
+      await LB.api.post('/api/library', {...base, exam: {title: p.title, subject: c.subject, grade: c.grade, topic: c.topic, variations: variations.map(pack)}});
+      return toast('Đã đưa vào kho đề. Xem và quản lý tại manage.html#library (trang Quản lý, tab Kho đề)');
+    }
+    // mỗi mã đề một mục; kho xếp mục mới lên trên nên thêm theo thứ tự ngược để đề số nhỏ đứng đầu
+    const nameOf = v => (whole ? String(v.name || v.code) : `${p.title} · ${v.code}`).slice(0, 150);
+    const list = whole ? [...variations].sort((a, b) => String(a.name).localeCompare(String(b.name), 'vi', {numeric: true})) : [...variations];
+    for (const v of list.reverse()) {
+      if (posted.has(v)) continue;   // bấm lại sau lỗi giữa chừng: không thêm trùng các đề đã vào kho
+      toast(`Đang đưa vào kho đề ${posted.size + 1}/${list.length}...`);
+      try { await LB.api.post('/api/library', {...base, title: nameOf(v), exam: {title: nameOf(v), subject: c.subject, grade: c.grade, topic: c.topic, variations: [pack(v)]}}); posted.add(v); }
+      catch (e) { throw new Error(`Đã đưa ${posted.size}/${list.length} đề vào kho; dừng ở “${nameOf(v)}”: ${e.message}. Bấm lại để đưa tiếp các đề còn lại.`); }
+    }
+    toast(`Đã đưa ${posted.size} đề vào kho, mỗi đề một mục. Xem tại manage.html#library (trang Quản lý, tab Kho đề)`);
   }});
 }
 

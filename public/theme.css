@@ -175,6 +175,9 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .ex-mode span{min-width:0}
 .ex-mode b{display:block}
 .ex-mode small{display:block;color:#64748b;font-size:11px;line-height:1.35;margin-top:2px}
+.lf-split{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0 10px;padding:9px 12px;border:1px solid #c9cdf5;border-radius:10px;background:#f5f6ff;cursor:pointer}
+.lf-split input{margin-top:3px;accent-color:#2a2b86}
+.lf-split small{display:block;color:#64748b;font-size:11px;line-height:1.4;margin-top:2px}
 .cfg-card.cfg-off #count-grid,.cfg-card.cfg-off #wrap-exam-count,.cfg-card.cfg-off #wrap-exam-mode{opacity:.45;pointer-events:none}
 @media(max-width:760px){.ex-mode{grid-template-columns:1fr}.cfg-fields,.pick-grid{grid-template-columns:1fr}.cfg-stats{grid-template-columns:1fr 1fr}.cfg-stat.main{grid-column:1/-1}}
 
@@ -1253,6 +1256,8 @@ html[data-theme=dark] .about-v5 .last span,html[data-theme=dark] .profile-flow s
 :where(html[data-theme=dark]) .ex-mode label{background:#171a2b;color:#c4cfe1;border-color:#3a425f}
 :where(html[data-theme=dark]) .ex-mode label.on{background:#141734}
 :where(html[data-theme=dark]) .ex-mode small{color:#97a3b4}
+:where(html[data-theme=dark]) .lf-split{background:#141734;border-color:#323767}
+:where(html[data-theme=dark]) .lf-split small{color:#97a3b4}
 :where(html[data-theme=dark]) .pf-tile{background:#152432;border-color:#344965}
 :where(html[data-theme=dark]) .pf-doc{color:var(--accent-ink,#c7c9ff)}
 :where(html[data-theme=dark]) .pf-add{background:#141734;color:var(--accent-ink,#c7c9ff)}

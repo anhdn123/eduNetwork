@@ -203,9 +203,22 @@ process.on('exit', cleanup);
     const mixQs = mixPv.txt.split(' | ');
     check('trộn 2 đề: 2 mã đề, mỗi mã 5 câu, mọi câu lấy từ Đề 1/Đề 2 và có câu của cả hai đề', mixPv.tabs === 2 && mixPv.n === 5 && mixQs.every(t => /Đề[12] /.test(t)) && /Đề1 /.test(mixPv.txt) && /Đề2 /.test(mixPv.txt), JSON.stringify(mixPv));
     await ev('document.querySelectorAll(".lb-overlay").forEach(e => e.remove())');
-    // chuyển sang “Giữ nguyên từng đề”, chỉ để Đề 1
-    await ev("document.querySelector('[data-ex=\"ex-2\"]').click()"); await sleep(200);
+    // “Giữ nguyên từng đề” với 2 đề → Đưa vào kho đề: mặc định mỗi đề một mục riêng, tên theo đề, nhóm theo loại đề
     await ev("document.querySelector('input[name=ex-mode][value=whole]').click()"); await sleep(300);
+    await ev("document.querySelector('[data-act=gen]').click()");
+    await waitFor("document.querySelectorAll('.lb-tabs button').length===2 && document.getElementById('btn-to-library')", 10, 'xem trước 2 đề nguyên');
+    await ev("document.getElementById('btn-to-library').click()");
+    await waitFor("document.getElementById('lf-sp')", 10, 'form đưa vào kho');
+    const lfm = await ev("(() => ({sp: document.getElementById('lf-sp').checked, titleHidden: document.getElementById('lf-t').closest('.lb-field').style.display === 'none', sec: document.getElementById('lf-s').value}))()");
+    check('form Kho đề với 2 đề nguyên: chọn sẵn “mỗi đề một mục”, ẩn ô tên chung, nhóm = loại đề', lfm.sp && lfm.titleHidden && lfm.sec === 'Đề giữa kì 1', JSON.stringify(lfm));
+    await ev("(() => { const b = document.querySelector('[data-lc]'); if (!b.checked) b.click(); document.getElementById('lf-go').click(); return 1; })()");
+    await waitFor("!document.getElementById('lf-sp')", 15, 'đưa 2 đề vào kho');
+    const libs = (await api('get', '/api/library')).items.filter(x => x.section === 'Đề giữa kì 1');
+    check('đưa 2 đề vào kho: 2 mục riêng “Đề 1”, “Đề 2”, Đề 1 đứng trước', libs.length === 2 && libs.map(x => x.title).join('|') === 'Đề 1|Đề 2', JSON.stringify(libs.map(x => x.title)));
+    for (const x of libs) await api('del', '/api/library/' + x.id);
+    await ev('document.querySelectorAll(".lb-overlay").forEach(e => e.remove())');
+    // chỉ để Đề 1 (vẫn “Giữ nguyên từng đề”)
+    await ev("document.querySelector('[data-ex=\"ex-2\"]').click()"); await sleep(300);
     await ev("document.querySelector('[data-act=gen]').click()");
     await waitFor("document.querySelectorAll('.lb-exam .lb-q').length>0", 10, 'xem trước nguyên đề');
     check('lấy nguyên Đề 1: 1 mã đề, đủ 4 câu đúng thứ tự TN → Đ/S → TLN', await ev("document.querySelectorAll('.lb-tabs button').length") <= 1 && await ev("document.querySelectorAll('.lb-exam .lb-q').length") === 4 && /Đề1 TN một[\s\S]*Đề1 TN hai[\s\S]*Đề1 ĐS một[\s\S]*Đề1 TLN một/.test(await ev("document.querySelector('.lb-exam').innerText")));
