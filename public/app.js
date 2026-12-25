@@ -432,7 +432,7 @@ const sameAns = (v, a) => {
 };
 let BID = 0;
 
-const SEC_HINT = [[/đúng\s*[-–\/]?\s*sai/i, 'tf'], [/trả\s*lời\s*ngắn|điền\s*(?:khuyết|đáp)|đáp\s*số/i, 'short'], [/tự\s*luận/i, 'essay'], [/trắc\s*nghiệm|nhiều\s*phương\s*án|lựa\s*chọn/i, 'mcq']];
+const SEC_HINT = [[/đúng\s*[-–\/]?\s*sai|đúng\s+hoặc\s+sai/i, 'tf'], [/trả\s*lời\s*ngắn|điền\s*(?:khuyết|đáp)|đáp\s*số/i, 'short'], [/tự\s*luận/i, 'essay'], [/trắc\s*nghiệm|nhiều\s*phương\s*án|lựa\s*chọn|chọn\s+một\s+phương\s+án/i, 'mcq']];
 // Tiêu đề dạng câu: "PHẦN I", "PHẦN TRẮC NGHIỆM ĐÚNG SAI", "2. Câu hỏi trắc nghiệm đúng sai", "B. Bài tập tự luận"...
 const PHAN_RE = '^[ \\t]*(?:PH[ẦÀẪẲẢẤA]N\\s+(?:[IVXlI1|]+|\\d|TRẮC|ĐÚNG|TRẢ|TỰ)|(?:[IVX]+|\\d+|[A-D])[.)]\\s+(?:Câu\\s+(?:hỏi\\s+)?)?(?:Trắc\\s*nghiệm|Tự\\s*luận|Bài\\s*tập\\s+(?:trắc|tự)))(?![' + NOLET + '])';
 
@@ -473,13 +473,43 @@ function findPairedStart(text, force) {
 // Chỉ dùng khi import ở chế độ “Đây là các đề thi”. Trả về [{start, label}] (label = số in ở “ĐỀ SỐ n” hoặc null), rỗng nếu file chỉ có một đề.
 let PARSE_MULTI = false;
 function findExamSegments(text) {
+  // ưu tiên dòng “ĐỀ SỐ n” đứng riêng (sách nhiều đề: chữ “PHẦN I” có thể nằm trong bảng điền đáp án chứ không ở đầu đề)
+  const dh = [...text.matchAll(/^[ \t]*ĐỀ\s*(?:THI\s*)?SỐ\s*(\d{1,3})[ \t]*$/gm)];
+  if (dh.length >= 2) {
+    const ds = dh.map((h, i) => ({start: h.index, end: i + 1 < dh.length ? dh[i + 1].index : text.length, label: +h[1]}));
+    const dg = ds.filter(g => ([...text.slice(g.start, g.end).matchAll(CAU_RE)]).length >= 3);
+    if (dg.length >= 2 && dg.length >= ds.length * 0.8) return dg.map(g => ({start: g.start, label: g.label, code: (/Mã\s*đề(?:\s*thi)?\s*[:.\-]?\s*(\d{3,4})\b/i.exec(text.slice(g.start, g.end)) || [])[1] || null}));
+  }
   const heads = [...text.matchAll(new RegExp('^[ \\t]*PH[ẦÀẪẲẢẤA]N\\s+(?:I(?![IVX' + NOLET + '])|1(?!\\d)|TRẮC)[^\\n]*$', 'gim'))];
   if (heads.length < 2) return [];
   const segs = heads.map((h, i) => ({start: h.index, end: i + 1 < heads.length ? heads[i + 1].index : text.length}));
   const good = segs.filter(g => ([...text.slice(g.start, g.end).matchAll(CAU_RE)]).length >= 3);
   if (good.length < 2 || good.length < segs.length * 0.8) return [];   // các “PHẦN I” còn lại không phải đầu một đề (vd. lời giải in lại)
   // nhãn “ĐỀ SỐ n” đứng riêng một dòng (không nhầm với chữ “đề số …” trong câu hỏi)
-  return good.map(g => { const m = /^[ \t]*ĐỀ\s*SỐ\s*(\d+)[ \t]*$/m.exec(text.slice(g.start, g.end)); return {start: g.start, label: m ? +m[1] : null}; });
+  // mã đề: in ở phần đầu đề, ngay trước “PHẦN I” (không lấy số ở chân trang của đề trước); không có thì lấy mã đầu tiên trong đề
+  return good.map((g, i) => { const m = /^[ \t]*ĐỀ\s*SỐ\s*(\d+)[ \t]*$/m.exec(text.slice(g.start, g.end)), inn = /Mã\s*đề(?:\s*thi)?\s*[:.\-]?\s*(\d{3,4})\b/i.exec(text.slice(g.start, g.end));
+    return {start: g.start, label: m ? +m[1] : null, code: codeBefore(text.slice(i ? good[i - 1].start : 0, g.start)) || (inn ? inn[1] : null)}; });
+}
+// mã đề in ở đầu đề (“Mã đề: 2601”, “Mã đề thi 1205”) gần nhất trước cuối đoạn t
+function codeBefore(t) { const all = [...t.matchAll(/Mã\s*đề(?:\s*thi)?\s*[:.\-]?\s*(\d{3,4})\b/gi)]; return all.length ? all[all.length - 1][1] : null; }
+// Bảng đáp án chung cho nhiều mã đề: dòng tiêu đề “Mã 2601 Mã 2602 …” rồi mỗi dòng “số câu + đáp án từng mã” (A–D · ĐĐSS · số).
+// Trả về Map mã đề → {mcq, tf, short: Map số câu → đáp án}, hoặc null nếu không có bảng dạng này.
+function parseMultiCodeKey(key) {
+  const lines = String(key || '').split('\n');
+  let codes = null, at = -1;
+  for (let i = 0; i < lines.length && !codes; i++) { const c = [...lines[i].matchAll(/Mã(?:\s*đề)?\s*[:.]?\s*(\d{3,4})\b/gi)].map(m => m[1]); if (c.length >= 2) { codes = c; at = i; } }
+  if (!codes) return null;
+  const out = new Map(codes.map(c => [c, {mcq: new Map(), tf: new Map(), short: new Map()}]));
+  let last = '', prev = 0;
+  for (const raw of lines.slice(at + 1)) {
+    const l = raw.replace(/\s+/g, ' ').trim(), m = /^(\d{1,2}) (.+)$/.exec(l); if (!m) continue;
+    const n = +m[1], tk = m[2].split(' ').filter(Boolean); if (tk.length !== codes.length) continue;
+    const kind = tk.every(x => /^[A-D]$/i.test(x)) ? 'mcq' : tk.every(x => /^[ĐSDđsd]{4}$/.test(x)) ? 'tf' : tk.every(x => /^-?\d+(?:[.,]\d+)?$/.test(x)) ? 'short' : '';
+    if (!kind) continue;
+    if (kind !== last) prev = 0; if (n <= prev) continue; prev = n; last = kind;
+    codes.forEach((c, k) => { const v = tk[k], o = out.get(c)[kind]; o.set(n, kind === 'mcq' ? 'ABCD'.indexOf(v.toUpperCase()) : kind === 'tf' ? [...v.toUpperCase().replace(/D/g, 'Đ')].map(x => x === 'Đ' ? 0 : 1) : v.replace('.', ',')); });
+  }
+  return [...out.values()].some(o => o.mcq.size + o.tf.size + o.short.size) ? out : null;
 }
 
 // File gồm NHIỀU CHUYÊN ĐỀ / BÀI HỌC nối tiếp (vd. “Bộ đề kiểm tra theo bài học”: §1 …, §2 …; hoặc “CHUYÊN ĐỀ 3: …”): mỗi tiêu đề mở đầu một chuyên đề,
@@ -564,6 +594,9 @@ function extractAns0(seg) {
     if (L) return {tfg: {a: L[0] !== 'S', b: L[1] !== 'S', c: L[2] !== 'S', d: L[3] !== 'S'}, sol: after(sq2)};
   }
   if (seq) return {tfg: {a: /^[ĐÐD]/.test(seq[1]), b: /^[ĐÐD]/.test(seq[2]), c: /^[ĐÐD]/.test(seq[3]), d: /^[ĐÐD]/.test(seq[4])}, sol: after(seq)};
+  // lời giải từng ý kết luận “Vậy a) đúng.” / “… nên b) sai.” (chữ thường)
+  const tfv = [...seg.matchAll(/(?:Vậy|vậy|nên|Do\s+đó|do\s+đó|Suy\s+ra|suy\s+ra)\s*(?:ý\s*)?([a-d])\s*\)?\s*(đúng|sai|Đúng|Sai)(?![a-zà-ỹ])/g)];
+  if (tfv.length >= 2) { const o = {}; tfv.forEach(x => { o[x[1]] = /^đ/i.test(x[2]); }); return {tfg: o, sol}; }
   const tfm = [...seg.matchAll(new RegExp('(?:^|[^' + NOLET + '])([a-d])\\s*[)\\-:.]?\\s*(Đúng|Sai|Đ|S)(?![' + NOLET + '])', 'g'))];
   if (tfm.length >= 2) { const o = {}; tfm.forEach(x => { o[x[1]] = /^Đ/.test(x[2]); }); return {tfg: o, sol}; }
   const l = new RegExp('(?:Chọn|chọn|Đáp\\s*án|ĐÁP\\s*ÁN|đáp\\s*án|ĐA)\\s*(?:đúng\\s*)?(?:là\\s*)?[:.]?\\s*\\(?([A-D])(?![' + NOLET + '])').exec(seg)
@@ -572,7 +605,7 @@ function extractAns0(seg) {
   const t = /^\s*(?:(?:Đáp\s*án|ĐA)\s*[:.]?\s*)?(Đúng|Sai|Đ|S)\s*(?:[.,;]|$)/.exec(seg);
   if (t) return {tf: /^Đ/.test(t[1]), sol};
   let v = /(?:Đáp\s*án|ĐA|Kết\s*quả)\s*[:.]?\s*([^\n]{1,40})/.exec(seg);
-  if (v) return {val: v[1].trim().replace(/[.;]$/, ''), sol};
+  if (v) return {val: v[1].trim().replace(/[.;]$/, '').trim(), sol};
   v = /^\s*([\-−+]?\d[\d.,\/]*)\s*$/.exec(seg);
   if (v) return {val: v[1], sol: ''};
   return null;
@@ -734,8 +767,8 @@ function parseBlock(raw, sec, ke, infer) {
 
   // chữ C hay bị OCR đọc thành e / € / c nên chấp nhận khi đủ cả 4 phương án theo đúng thứ tự
   // trong phần ĐÚNG–SAI mà đủ 4 ý a) b) c) d) thì đó là câu đúng/sai (chữ “A)”, “B)” trong ngoặc ở đề bài, ví dụ “(điểm A)”, không phải phương án)
-  const lowFirst = sec === 'tf' && !!findSeq(flat, ['a', 'b', '[ce]', 'd'], '[)]');
-  const up = lowFirst ? null : findSeq(flat, ['A', 'B', '(?:C|c|e|E|€)', 'D'], '[.)]');
+  const lowFirst = sec === 'tf' && !!findSeq(flat, ['a', 'b', '[ce©]', '[dđ]'], '[)]');
+  const up = lowFirst ? null : findSeq(flat, ['A', 'B', '(?:C|c|e|E|€)', '(?:D|Đ)'], '[.)]') || (sec !== 'short' && sec !== 'essay' && sec !== 'tf' ? findSeq(flat, ['A', '(?:B|8|5)', '(?:C|c|e|E|€)', '(?:D|Đ)'], '[.)]') : null);
   if (up) {
     const opts = up.map((p, k) => flat.slice(p.e, k < 3 ? up[k + 1].i : undefined).trim());
     const stem4 = flat.slice(0, up[0].i);
@@ -750,12 +783,12 @@ function parseBlock(raw, sec, ke, infer) {
     return [mk({t: 'mcq', q: esc(flat.slice(0, up3[0].i).trim()), opts: [...o3, '…'], ans: info && info.l ? 'ABCD'.indexOf(info.l) : null, warn: true})];
   }
   // công thức làm mất nhãn “A.” (chỉ còn B. C. D.): vẫn là trắc nghiệm, phương án A để trống (ảnh cắt từ PDF vẫn có đủ A–D)
-  const upBCD = !up3 && !lowFirst && sec !== 'short' && sec !== 'essay' && findSeq(flat, ['B', '(?:C|c|e|E|€)', 'D'], '[.)]');
+  const upBCD = !up3 && !lowFirst && sec !== 'short' && sec !== 'essay' && findSeq(flat, ['B', '(?:C|c|e|E|€)', '(?:D|Đ)'], '[.)]');
   if (upBCD) {
     const ob = upBCD.map((p, k) => flat.slice(p.e, k < 2 ? upBCD[k + 1].i : undefined).trim());
     return [mk({t: 'mcq', q: esc(flat.slice(0, upBCD[0].i).trim()), opts: ['…', ...ob], ans: info && info.l ? 'ABCD'.indexOf(info.l) : null, warn: true})];
   }
-  const low = findSeq(flat, ['a', 'b', '[ce]', 'd'], '[)]');
+  const low = findSeq(flat, ['a', 'b', '[ce©]', '[dđ]'], '[)]');
   if (low && sec !== 'short' && sec !== 'essay' && (infer !== 'essay' || sec === 'tf')) {
     const stem = flat.slice(0, low[0].i).trim();
     const sts = low.map((p, k) => flat.slice(p.e, k < 3 ? low[k + 1].i : undefined).trim());
@@ -824,7 +857,7 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
   const lineOf = off => { let lo = 0, hi = nl.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (nl[mid] < off) lo = mid + 1; else hi = mid; } return lo + base; };
   const textLines = hasLines ? (ctx ? ctx.lines : text.split('\n')) : null;
   const {body, key} = splitKeySection(text);
-  const segs = PARSE_MULTI && !key ? findExamSegments(text) : [];   // nhiều đề trong một file (chỉ khi không có phần lời giải riêng)
+  const segs = PARSE_MULTI ? findExamSegments(body) : [];   // nhiều đề trong một file (chỉ xét phần đề, không xét phần lời giải / bảng đáp án ở cuối)
   const segOf = off => { let k = -1; segs.forEach((g, i) => { if (g.start <= off) k = i; }); return k; };
   const tsegs = PARSE_TOPICS ? findTopicSegments(text) : [];   // nhiều chuyên đề trong một file
   const topicAt = off => { let t = ''; tsegs.forEach(g => { if (g.start <= off) t = g.title; }); return t; };
@@ -909,7 +942,8 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
     const n = +mk[1]; if (n <= prev) run++; prev = n;
     let blk = body.slice(mk.index, bi + 1 < marks.length ? marks[bi + 1].index : undefined);
     const hp = blk.search(new RegExp('\\n' + PHAN_RE.slice(1), 'i')); if (hp >= 0) blk = blk.slice(0, hp);
-    blk = blk.split(/\n[ \t\-–—]*HẾT[ \t\-–—]*(?:\n|$)/)[0];
+    blk = blk.split(/\n[ \t\-–—._]*H[ẾếEe][Tt][ \t\-–—._!]*(?:\n|$)/)[0];
+    blk = blk.replace(/(?:\n[ \t]*[“"']?Trang\s*\d+\s*[\/⁄]\s*\d+[^\n]{0,40})+\s*$/, '');   // chân trang “Trang 2/4 - Mã đề 1205” ở cuối câu: không cắt vào ảnh
     const hd = blk.search(/\n[ \t]*(?:Dạng\s*\d+\b|Chuyên\s*đề\s*\d+\b|CHỦ\s*ĐỀ\b|[A-D]\.\s+(?:Bài\s*tập|Lý\s*thuyết|Trắc\s*nghiệm|Tự\s*luận)|[IVX]+\.\s+[A-ZÀ-Ỵ]{3,})/);
     if (hd > 0) blk = blk.slice(0, hd);
     let sec = ''; for (const s of secs) { if (s.i < mk.index) sec = s.t; else break; }
@@ -983,6 +1017,16 @@ function parseQuestionBankOne(raw, src, hasLines, ctx) {
       else if (k === 'short' && a.val != null) q.ans = a.val;
     });
   });
+  const mck = parseMultiCodeKey(key);
+  if (mck) {
+    const codeOf = k => k >= 0 && segs[k] ? segs[k].code : codeBefore(body);
+    out.forEach(q => {
+      const kind = isTfg(q) ? 'tf' : q.t, c = codeOf(segs.length ? q._seg : -1), col = c && mck.get(c);
+      if (!['mcq', 'tf', 'short'].includes(kind) || q._sec && q._sec !== kind) return;
+      if (!col) { if (segs.length) q.ans = kind === 'tf' ? [null, null, null, null] : null; return; }   // không rõ mã đề: bỏ đáp án (tránh lấy nhầm cột)
+      const v = col[kind].get(q.num); if (v != null && v !== -1) q.ans = v;
+    });
+  }
   out.forEach(q => { delete q._sec; });
   const stats = {total: out.length, noAns: out.filter(q => !hasAns(q)).length};
   ORD.forEach(t => { stats[t] = out.filter(q => q.t === t).length; });
@@ -1417,7 +1461,7 @@ async function getOcr() {
   return OCRW;
 }
 // sửa lỗi OCR thường gặp ở nhãn câu: "Cau l:" → "Câu 1."; "Ð" → "Đ"
-const fixOcr = t => t.replace(/^\s*C[aâ]u\s*([0-9lIO]{1,3})\s*[.:,;)]\s*/i, (m, n) => `Câu ${n.replace(/[lI]/g, '1').replace(/O/g, '0')}. `).replace(/Ð/g, 'Đ');
+const fixOcr = t => t.replace(/^\s*C[aăâàáảãạầấẩẫậêeèéẻẽẹềếểễệ][unm]\s*([0-9lIO]{1,3})\s*[.:,;)]\s*/i, (m, n) => `Câu ${n.replace(/[lI]/g, '1').replace(/O/g, '0')}. `).replace(/Ð/g, 'Đ').replace(/^\s*PH[ÀẢẤẨÂA]N\b/, 'PHẦN').replace(/^\s*[©€]\s*\)/, 'c)').replace(/^\s*đ\s*\)/, 'd)');   // ý “c)” đọc thành “©)”, “d)” thành “đ)”
 async function ocrLines(w, cv, p, H, SC) {
   const {data} = await w.recognize(cv);
   return (data.lines || []).map(l => {
@@ -1616,10 +1660,10 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
           const k = q._seg; delete q._seg;
           if (k == null || k < 0) return;
           const part = {mcq: 'I', tf: 'II', short: 'III', essay: 'IV'}[q.t] || 'IV', cnt = cnts[k]; cnt[part] = (cnt[part] || 0) + 1;
-          Object.assign(q, {examId: batchId + '-' + eo.no + '-' + nos[k], examCat: examOpt.cat, examName: 'Đề ' + nos[k], examNo: nos[k], examPart: part, examIdx: cnt[part]});
+          Object.assign(q, {examId: batchId + '-' + eo.no + '-' + nos[k], examCat: examOpt.cat, examName: res.segs[k].code ? 'Mã đề ' + res.segs[k].code : 'Đề ' + nos[k], examNo: nos[k], examPart: part, examIdx: cnt[part]});
         });
         log(`   📑 File có ${res.segs.length} đề — tự tách thành ${res.segs.length} đề trong nhóm “${examOpt.cat}”:`, 'ok');
-        res.segs.forEach((g, k) => log(`      Đề ${nos[k]}${g.label && g.label !== nos[k] ? ` (nhãn trong file: ĐỀ SỐ ${g.label})` : ''}: ${cnts[k].I || 0} TN · ${cnts[k].II || 0} Đ/S · ${cnts[k].III || 0} TLN`, 'ok'));
+        res.segs.forEach((g, k) => log(`      Đề ${nos[k]}${g.code ? ` · Mã đề ${g.code}` : ''}${g.label && g.label !== nos[k] ? ` (nhãn trong file: ĐỀ SỐ ${g.label})` : ''}: ${cnts[k].I || 0} TN · ${cnts[k].II || 0} Đ/S · ${cnts[k].III || 0} TLN`, 'ok'));
       } else if (eo) {   // đề thi: mỗi file là một đề — lưu kèm nhóm đề, tên đề, số đề, phần (I TN · II Đ/S · III TLN) và số câu trong phần
         const cnt = {};
         res.questions.forEach(q => { const part = {mcq: 'I', tf: 'II', short: 'III', essay: 'IV'}[q.t] || 'IV'; cnt[part] = (cnt[part] || 0) + 1; Object.assign(q, {examId: batchId + '-' + eo.no, examCat: examOpt.cat, examName: eo.name, examNo: eo.no, examPart: part, examIdx: cnt[part]}); });
