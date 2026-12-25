@@ -1,16 +1,23 @@
 /* theme.css — giao diện thương hiệu cho TẤT CẢ các màn hình: màu #2a2b86 / #fcaf16, phông Montserrat + Inter, đầu trang có ô tìm kiếm + chuông + tài khoản,
-   lề trái phải hẹp (nội dung rộng gần hết màn hình), bố cục Bảng tin 3 cột. Nạp SAU style.css và app.css nên ghi đè được. */
+   khung nội dung rộng tối đa 1280px nằm giữa (lề 80px ở màn 1440px, ~20px trên điện thoại), bố cục Bảng tin 3 cột. Nạp SAU style.css và app.css nên ghi đè được. */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@600;700;800&display=swap');
-:root{--brand:#2a2b86;--brand-2:#4a4cc4;--accent:#fcaf16;--navy:#2a2b86;--blue:#2a2b86;--bg:#f6f7fc;--line:#e4e6f3;--text:#181b3d;--muted:#667085;--shadow:0 8px 28px rgba(42,43,134,.07);--wrap:1560px;--gut:20px}
+:root{--brand:#2a2b86;--brand-2:#4a4cc4;--accent:#fcaf16;--navy:#2a2b86;--blue:#2a2b86;--bg:#f6f7fc;--line:#e4e6f3;--text:#181b3d;--muted:#667085;--shadow:0 8px 28px rgba(42,43,134,.07);--wrap:1280px;--gut:20px}
+/* Khung hai bên: nội dung rộng tối đa 1280px, lề mỗi bên clamp(20px, 5,56vw, 80px) — 80px ở màn 1440px, ~20px trên điện thoại.
+   Tính theo pixel màn hình nên chia cho --ui-zoom (cỡ chữ phóng to cả trang; vw cũng bị nhân theo zoom).
+   --side: lề cho thanh tràn màn hình (đầu trang, chân trang) để mép trong trùng mép khung nội dung. */
+:root{--wrap:calc(1280px / var(--ui-zoom,1));--gut:calc(clamp(20px, 5.5556vw, 80px) / var(--ui-zoom,1));--side:max(var(--gut), calc((100% - var(--wrap)) / 2))}
 body{font-family:Inter,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--text)}
 h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sans-serif}
 
 /* ===== Đầu trang ===== */
 .topbar{height:4px;padding:0;overflow:hidden;background:var(--accent);font-size:0}.topbar span{display:none}
-.header{height:64px;padding:0 var(--gut);gap:16px;border-bottom:1px solid var(--line)}
+.header{height:64px;padding:0 var(--side);gap:16px;border-bottom:1px solid var(--line)}
 .logo{font-size:22px;font-weight:800;color:var(--brand);letter-spacing:-.3px}.logo span{color:var(--brand-2)}
 .nav{flex:none;gap:4px}.nav a{padding:9px 14px;border-radius:10px;font-size:13px;font-weight:500;color:#4b5072}.nav a:hover{background:#f1f2fc;color:var(--brand)}.nav a.active{background:#eceefe;color:var(--brand);font-weight:700}
 .hdr-search{flex:1;max-width:560px;margin-left:auto;position:relative}
+/* khung 1280px + lề rộng: màn vừa (~1000px) không đủ chỗ cho cả menu -> menu co lại, cuộn ngang; logo, ô tìm kiếm, nút bên phải giữ nguyên */
+.header .logo,.header-actions{flex:none}.hdr-search{min-width:44px}
+.header>.nav{flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}.header>.nav::-webkit-scrollbar{display:none}.header>.nav a{flex:none;white-space:nowrap}
 .hdr-search input{width:100%;height:40px;border:1px solid var(--line);border-radius:12px;background:#f8f9fe;padding:0 14px 0 40px;font:inherit;font-size:13px;color:var(--text);outline:none}
 .hdr-search input:focus{border-color:var(--brand-2);background:#fff}
 .hdr-search .hs-ic{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:#8a8fb5;font-size:17px;pointer-events:none}
@@ -24,12 +31,19 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .avatar{width:40px;height:40px;font-size:12px;border:0;cursor:pointer}
 .teacher-av{background:linear-gradient(135deg,#2a2b86,#4a4cc4)}.student-av{background:linear-gradient(135deg,#0f8a6a,#18a67a)}.parent-av{background:linear-gradient(135deg,#c2410c,#e8742f)}
 
-/* ===== Lề trái phải hẹp ở mọi màn hình ===== */
-.page-wrap,.container,.lb-match,.builder-layout{max-width:var(--wrap);padding-left:var(--gut);padding-right:var(--gut)}
+/* ===== Khung nội dung chung: logo, menu, banner và các thẻ cùng một mép trái/phải ===== */
+.page-wrap,.container,.lb-match,.builder-layout,.feed-page,.project-wrap,.about-container{max-width:calc(var(--wrap) + 2 * var(--gut));margin-left:auto;margin-right:auto;padding-left:var(--gut);padding-right:var(--gut)}
 .page-wrap{padding-top:20px;padding-bottom:30px}
 .builder-layout{margin-top:20px}
-.footer{padding-left:var(--gut);padding-right:var(--gut)}.footer-grid,.footer-bottom{max-width:var(--wrap)}
+.footer{padding-left:var(--side);padding-right:var(--side)}.footer-grid,.footer-bottom{max-width:none}
 .footer{background:#14153f}
+
+/* Điện thoại: chữ cũ đặt cứng 7–10,5px (style.css, app.css, style="" trong HTML/JS) nâng lên tối thiểu 11px
+   (× zoom 1,22 ở cỡ "Rất lớn" ≈ 13,4px trên màn hình). Máy tính giữ nguyên. Luật theme sau có cỡ lớn hơn vẫn thắng. */
+@media(max-width:899px){
+  html:not([data-fs="sm"]) .eyebrow,html:not([data-fs="sm"]) .pill,html:not([data-fs="sm"]) .tag,html:not([data-fs="sm"]) .footer-bottom,html:not([data-fs="sm"]) .privacy,html:not([data-fs="sm"]) .post-time,html:not([data-fs="sm"]) .resource-icon,html:not([data-fs="sm"]) .resource-info span,html:not([data-fs="sm"]) .profile-meta,html:not([data-fs="sm"]) .profile-nav a,html:not([data-fs="sm"]) .filter-group label,html:not([data-fs="sm"]) .filter-group select,html:not([data-fs="sm"]) .filter-group input,html:not([data-fs="sm"]) .teacher-meta,html:not([data-fs="sm"]) .teacher-stats,html:not([data-fs="sm"]) .option span,html:not([data-fs="sm"]) .alert,html:not([data-fs="sm"]) .notice,html:not([data-fs="sm"]) .sidebar-profile span,html:not([data-fs="sm"]) .side-title,html:not([data-fs="sm"]) .feed-tabs button,html:not([data-fs="sm"]) .see-all,html:not([data-fs="sm"]) .official-label,html:not([data-fs="sm"]) .ai-badge,html:not([data-fs="sm"]) .callout,html:not([data-fs="sm"]) .rv-tag,html:not([data-fs="sm"]) .lb-field>span,html:not([data-fs="sm"]) .lb-q .lv,html:not([data-fs="sm"]) .lb-q .redo,html:not([data-fs="sm"]) .lb-chip,html:not([data-fs="sm"]) .exam-tag,html:not([data-fs="sm"]) .um-role,html:not([data-fs="sm"]) .tbl th,html:not([data-fs="sm"]) .bell-n,html:not([data-fs="sm"]) .ai-tag,html:not([data-fs="sm"]) .pf-name,html:not([data-fs="sm"]) .pf-hint,html:not([data-fs="sm"]) .xs-b{font-size:11px}
+  html:not([data-fs="sm"]) [style*="font-size:7px"],html:not([data-fs="sm"]) [style*="font-size: 7px"],html:not([data-fs="sm"]) [style*="font-size:8px"],html:not([data-fs="sm"]) [style*="font-size: 8px"],html:not([data-fs="sm"]) [style*="font-size:9px"],html:not([data-fs="sm"]) [style*="font-size: 9px"],html:not([data-fs="sm"]) [style*="font-size:10px"],html:not([data-fs="sm"]) [style*="font-size: 10px"],html:not([data-fs="sm"]) [style*="font-size:10.5px"],html:not([data-fs="sm"]) [style*="font-size: 10.5px"]{font-size:11px!important}
+}
 
 /* ===== Nút, thẻ, tab ===== */
 .btn{border-radius:11px}
@@ -40,7 +54,7 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .pill.blue{background:#e8e9fb;color:var(--brand)}
 
 /* ===== Bảng tin (3 cột) ===== */
-.feed-page{max-width:var(--wrap);grid-template-columns:240px minmax(0,1fr) 300px;gap:20px;padding:20px var(--gut) 50px}
+.feed-page{grid-template-columns:240px minmax(0,1fr) 300px;gap:20px;padding-top:20px;padding-bottom:50px}
 .feed-sidebar,.feed-rightbar{top:84px}
 .feed-heading{align-items:flex-end;margin-bottom:14px}
 .feed-heading h1{font-size:30px;font-weight:800;color:var(--brand);margin:2px 0}
@@ -117,7 +131,7 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 
 /* ===== Màn hình nhỏ ===== */
 @media(max-width:1100px){.feed-page{grid-template-columns:minmax(0,1fr)}.feed-sidebar,.feed-rightbar{position:static}.hdr-search{max-width:none}}
-@media(max-width:760px){.header{flex-wrap:wrap;height:auto;padding:8px 12px}.nav{order:3;width:100%;overflow-x:auto}.hdr-search{order:2;flex-basis:100%;margin-left:0}:root{--gut:12px}}
+@media(max-width:760px){.header{flex-wrap:wrap;height:auto;padding:8px var(--side)}.nav{order:3;width:100%;overflow-x:auto}.hdr-search{order:2;flex-basis:100%;margin-left:0}}
 
 /* Ảnh câu hỏi cắt từ PDF thường nhỏ: trên màn hình phóng to 1,6 lần (tối đa bằng bề rộng khung); khi in giữ nguyên */
 @media screen{.q-img:not(.sol-img)[style*="--w"]{width:var(--w)!important}}
@@ -217,7 +231,7 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
   .lb-toast{bottom:calc(72px + env(safe-area-inset-bottom))!important}
   table.tbl{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
   .post-head{flex-wrap:wrap;row-gap:8px}.post-head .post-author{flex:1 1 calc(100% - 60px);min-width:0}
-  .lb-overlay{padding:10px 8px}.lb-modal{padding:18px 14px;max-height:calc(100dvh - 20px)}
+  .lb-overlay{padding:10px 8px}.lb-modal{padding:18px 14px;max-height:calc(100dvh / var(--ui-zoom) - 20px)}
   .lb-row{flex-wrap:wrap}
   .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:12px 0 16px}.tabs::-webkit-scrollbar,.header .nav::-webkit-scrollbar{display:none}.header .nav{scrollbar-width:none}
   .tabs button{flex:none;white-space:nowrap;padding:10px 12px}
@@ -232,7 +246,14 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .logo-img{width:34px;height:34px;border-radius:9px;flex:none;display:block}
 .logo-lg{font-size:24px}.logo-lg .logo-img{width:48px;height:48px;border-radius:12px}
 .user-menu .install-app{color:var(--brand);font-weight:700}
-@media(max-width:760px){.logo{font-size:19px;gap:8px}.logo-img{width:30px;height:30px;border-radius:8px}}
+@media(max-width:760px){.logo{font-size:16px;gap:7px}.logo-img{width:28px;height:28px;border-radius:8px}
+  /* điện thoại đã phóng to theo cỡ chữ: thu gọn logo + nút để logo và nút nằm chung một dòng */
+  .header{gap:8px}.header-actions{gap:6px}
+  .header-actions .ap-btn,.header-actions .icon-btn.bell,.header-actions .avatar{width:34px;height:34px}
+  .feed-heading{flex-wrap:wrap;gap:10px}.feed-heading>div:first-child{flex:1 1 100%;min-width:0}.feed-heading h1{font-size:26px}}
+/* điện thoại hẹp: một dòng gọn [biểu tượng logo][ô tìm kiếm][nút] — chữ logo không vừa cùng 3 nút khi đã phóng to */
+@media(max-width:480px){.header .logo-t{display:none}.header .hdr-search{order:0;flex:1 1 0;min-width:0;margin-left:0}
+  .header .hdr-search input{height:36px;padding-left:34px}.header .hdr-search .hs-ic{left:11px}}
 .install-app[hidden]{display:none!important}
 
 /* Thanh gợi ý cài app (chỉ điện thoại, chưa cài) */
@@ -518,6 +539,15 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .rf-act a.btn{text-decoration:none}
 @media (max-width:700px){.rf-link .rf-th{flex-basis:44px;height:44px}}
 
+/* ===== Banner trang AI Copilot: khung bo góc cùng mép với khung nội dung, bên phải minh họa mã đề + phiếu trả lời ===== */
+.hero-box{margin-top:20px}
+.hero.hero-card{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,420px);align-items:center;gap:36px;padding:40px 48px;border-radius:24px;overflow:hidden;background:linear-gradient(115deg,#1f2068 0%,#2a2b86 55%,#4a4cc4 100%);color:#fff;box-shadow:var(--shadow)}
+.hero-card .eyebrow{color:var(--accent);font-size:11px;letter-spacing:2px}
+.hero-card h1{font-size:40px;line-height:1.12;letter-spacing:-1px;margin:12px 0 14px;color:#fff}
+.hero-card p{margin:0;max-width:620px;font-size:15px;line-height:1.75;color:#dfe1ff}
+.hero-art svg{display:block;width:100%;height:auto}
+@media(max-width:899px){.hero-box{margin-top:14px}.hero.hero-card{grid-template-columns:minmax(0,1fr);padding:20px 18px;border-radius:18px}.hero-art{display:none}.hero-card h1{font-size:22px;letter-spacing:-.3px;margin:8px 0 10px}.hero-card p{font-size:13px;line-height:1.6}}
+
 /* ===== Hiệu ứng Noel (festive.js): tuyết, xe tuần lộc, đèn, mũ Noel, nút ❄ =====
    z-index: tuyết/xe 800 — trên nội dung và header (20) nhưng dưới thanh menu đáy (900),
    thanh cài app (950), modal .lb-overlay (1000), toast và ảnh phóng to (100000). */
@@ -599,17 +629,16 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
    ===================================================================== */
 
 /* ---------- 1. Cỡ chữ ----------
-   Màn rộng: dùng zoom trên <html> (sm 1 · md 1.06 · lg 1.12 · xl 1.22), --ui-zoom lưu hệ số để bù 100vh.
-   Màn hẹp (<900px): không zoom (tránh tràn ngang), chỉ tăng chữ có chọn lọc. */
+   Mọi màn hình: zoom trên <html> (sm 1 · md 1.06 · lg 1.12 · xl 1.22), --ui-zoom lưu hệ số để bù 100vh/100vw
+   (vw, vh bị nhân theo zoom). Điện thoại mặc định xl (head script + appearance.js) và tăng thêm chữ có chọn lọc
+   bên dưới, vì nhiều chỗ cũ đặt cỡ chữ cứng 9–12px. */
 html{--ui-zoom:1;--ex-q:14px;--ex-o:14px;--ex-s:12px}
 html[data-fs="md"]{--ex-q:16px;--ex-o:15px;--ex-s:13px}
 html[data-fs="lg"]{--ex-q:17px;--ex-o:16px;--ex-s:13.5px}
 html[data-fs="xl"]{--ex-q:18px;--ex-o:17px;--ex-s:14px}
-@media (min-width:900px){
-  html[data-fs="md"]{zoom:1.06;--ui-zoom:1.06}
-  html[data-fs="lg"]{zoom:1.12;--ui-zoom:1.12}
-  html[data-fs="xl"]{zoom:1.22;--ui-zoom:1.22}
-}
+html[data-fs="md"]{zoom:1.06;--ui-zoom:1.06}
+html[data-fs="lg"]{zoom:1.12;--ui-zoom:1.12}
+html[data-fs="xl"]{zoom:1.22;--ui-zoom:1.22}
 /* Chiều cao theo viewport: zoom làm 100vh bị nhân thêm -> chia lại cho --ui-zoom */
 .lb-modal{max-height:calc(100vh / var(--ui-zoom) - 48px);max-height:calc(100dvh / var(--ui-zoom) - 48px)}
 .auth-wrap{min-height:calc(100vh / var(--ui-zoom))}
@@ -625,12 +654,13 @@ html[data-fs="xl"]{--ex-q:18px;--ex-o:17px;--ex-s:14px}
 .fx-btn{zoom:1}
 
 @media (max-width:899px){
+  /* đã có zoom nên chỉ cộng thêm vừa phải (xl: chữ thân 16px × 1,22 ≈ 19,5px trên màn hình) */
   html[data-fs="md"] body{font-size:15px}
-  html[data-fs="lg"] body{font-size:16px}
-  html[data-fs="xl"] body{font-size:17px}
-  html[data-fs="md"]{--m-up:1px;--ex-q:17px;--ex-o:16px;--ex-s:13px}
-  html[data-fs="lg"]{--m-up:2px;--ex-q:18px;--ex-o:17px;--ex-s:14px}
-  html[data-fs="xl"]{--m-up:3px;--ex-q:20px;--ex-o:18px;--ex-s:15px}
+  html[data-fs="lg"] body{font-size:15px}
+  html[data-fs="xl"] body{font-size:16px}
+  html[data-fs="md"]{--m-up:1px;--ex-q:16px;--ex-o:15px;--ex-s:13px}
+  html[data-fs="lg"]{--m-up:1px;--ex-q:17px;--ex-o:16px;--ex-s:13.5px}
+  html[data-fs="xl"]{--m-up:2px;--ex-q:18px;--ex-o:17px;--ex-s:14px}
   /* các vùng văn bản chính (đang đặt 11–14px) tăng theo bậc */
   html:not([data-fs="sm"]) .lb-modal{font-size:calc(13px + var(--m-up,0px))}
   html:not([data-fs="sm"]) .tbl,

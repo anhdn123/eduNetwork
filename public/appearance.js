@@ -7,7 +7,10 @@
     ['green', '#16a34a', 'Xanh lá'], ['pink', '#db2777', 'Hồng'], ['orange', '#ea580c', 'Cam']];
   var THEMES = [['light', '☀️', 'Sáng'], ['dark', '🌙', 'Tối'], ['system', '🖥️', 'Theo máy']];
   var SIZES = [['sm', 'Nhỏ', 12], ['md', 'Vừa', 14], ['lg', 'Lớn', 16], ['xl', 'Rất lớn', 19]];
-  var DEF = {theme: 'light', accent: 'indigo', fs: 'lg'};
+  // Điện thoại mặc định cỡ chữ lớn nhất. Lựa chọn lưu trước bản này (chưa có v) không áp cho điện thoại;
+  // từ khi người dùng tự chọn lại, lưu kèm v:2 và tôn trọng lựa chọn đó.
+  var PHONE = !!(window.matchMedia && matchMedia('(max-width:899px)').matches);
+  var DEF = {theme: 'light', accent: 'indigo', fs: PHONE ? 'xl' : 'lg'};
   var root = document.documentElement;
   var mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
 
@@ -18,7 +21,7 @@
     return {
       theme: has(THEMES, s.theme) ? s.theme : DEF.theme,
       accent: has(ACCENTS, s.accent) ? s.accent : DEF.accent,
-      fs: has(SIZES, s.fs) ? s.fs : DEF.fs
+      fs: has(SIZES, s.fs) && (s.v || !PHONE) ? s.fs : DEF.fs
     };
   }
   var state = load();
@@ -33,7 +36,7 @@
     if (m) m.setAttribute('content', t === 'dark' ? '#0f1222' : '#ffffff');
     if (emit) { try { window.dispatchEvent(new CustomEvent('lb:ui', {detail: {theme: state.theme, accent: state.accent, fs: state.fs}})); } catch (e) { /* bỏ qua */ } }
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* bỏ qua */ } }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify({theme: state.theme, accent: state.accent, fs: state.fs, v: 2})); } catch (e) { /* bỏ qua */ } }
   function set(patch) {
     for (var k in patch) state[k] = patch[k];
     save(); apply(true); sync();
@@ -51,7 +54,7 @@
     '.ap-btn:hover{background:#f2f3fa}' +
     '.ap-float{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));right:12px;z-index:2147483000;box-shadow:0 2px 10px rgba(20,22,60,.18)}' +
     '.ap-wrap{position:relative;display:inline-flex;flex:none}' +
-    '.ap-panel{position:absolute;top:calc(100% + 8px);right:0;width:296px;max-width:calc(100vw - 20px);box-sizing:border-box;background:#fff;color:#1f2340;border:1px solid #e3e5ee;border-radius:14px;box-shadow:0 12px 36px rgba(20,22,60,.22);padding:14px 16px 16px;z-index:2147483001;font-size:14px;text-align:left}' +
+    '.ap-panel{position:absolute;top:calc(100% + 8px);right:0;width:296px;max-width:calc(100vw / var(--ui-zoom,1) - 20px);box-sizing:border-box;background:#fff;color:#1f2340;border:1px solid #e3e5ee;border-radius:14px;box-shadow:0 12px 36px rgba(20,22,60,.22);padding:14px 16px 16px;z-index:2147483001;font-size:14px;text-align:left}' +
     '.ap-panel[hidden]{display:none}' +
     '.ap-float+.ap-panel{position:fixed;top:calc(56px + env(safe-area-inset-top,0px));right:12px}' +
     '.ap-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-weight:700;font-size:15px}' +
