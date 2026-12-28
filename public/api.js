@@ -154,15 +154,36 @@ LB.ready = (async () => {
   const android = /android/i.test(ua), mobile = ios || android || /mobile/i.test(ua);
   const inApp = /zalo|fban|fbav|fb_iab|fbios|instagram|line\/|messenger|tiktok/i.test(ua);
   let prompt = null;
+  // biểu tượng nút của Safari để học sinh nhận ra đúng nút cần bấm
+  const IC = {
+    share: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style="vertical-align:-4px;color:#0a84ff"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg>',
+    more: '<span style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:#e5e7eb;font-weight:900;letter-spacing:1px;vertical-align:-6px;color:#111">⋯</span>',
+    add: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style="vertical-align:-4px"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
+  };
+  const safariVer = () => { const m = /Version\/(\d+)/.exec(ua); return m ? +m[1] : 0; };
   const STEPS = () => {
     const li = a => '<ol style="font-size:15px;line-height:1.9;padding-left:20px;margin:0 0 12px">' + a.map(x => `<li>${x}</li>`).join('') + '</ol>';
-    if (inApp) return ['Mở bằng trình duyệt trước đã', li(['Bạn đang mở trang trong <b>Zalo / Facebook</b> — ở đây không cài app được', 'Bấm nút <b>⋯</b> (hoặc <b>⋮</b>) ở góc trên bên phải', `Chọn <b>Mở bằng trình duyệt</b> (${ios ? 'Safari' : 'Chrome'})`, 'Ở trang vừa mở, bấm lại <b>📲 Cài app lên điện thoại</b>'])];
-    if (ios && /crios|fxios|edgios/i.test(ua)) return ['Cài app lên iPhone / iPad', li(['Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) ở bên phải thanh địa chỉ', 'Chọn <b>Thêm vào MH chính</b>', 'Bấm <b>Thêm</b>']) + '<p style="font-size:13px;color:#667085;margin:0 0 8px">Không thấy mục này? Mở trang bằng <b>Safari</b> rồi làm như trên.</p>'];
-    if (ios) return ['Cài app lên iPhone / iPad', li(['Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) ở thanh dưới của Safari', 'Kéo xuống, chọn <b>Thêm vào MH chính</b>', 'Bấm <b>Thêm</b> ở góc trên bên phải'])];
+    const note = t => `<p style="font-size:13px;line-height:1.6;color:#667085;margin:0 0 8px">${t}</p>`;
+    const copy = '<button type="button" class="btn btn-outline" data-copy-link style="width:100%;margin:0 0 10px">📋 Sao chép link trang web</button>';
+    if (inApp) return ['Mở bằng trình duyệt trước đã', li(['Bạn đang mở trang trong <b>Zalo / Facebook / Messenger</b>, ở đây không cài app được', `Bấm nút <b>⋯</b> (hoặc <b>⋮</b>) ở góc trên bên phải, chọn <b>Mở bằng trình duyệt</b>${ios ? ' / <b>Mở trong Safari</b>' : ''}`, 'Ở trang vừa mở, bấm lại <b>📲 Cài app lên điện thoại</b>']) + note(`Không thấy mục đó? Bấm nút dưới đây để sao chép link, mở <b>${ios ? 'Safari' : 'Chrome'}</b> rồi dán link vào thanh địa chỉ.`) + copy];
+    if (ios && /crios|fxios|edgios/i.test(ua)) return ['Cài app lên iPhone / iPad', li([`Bấm nút <b>Chia sẻ</b> ${IC.share} ở bên phải thanh địa chỉ (hoặc trong menu <b>⋯</b>)`, `Kéo xuống, chọn <b>Thêm vào MH chính</b> ${IC.add}`, 'Bấm <b>Thêm</b>']) + note('Không thấy mục <b>Thêm vào MH chính</b>? Sao chép link, mở bằng <b>Safari</b> rồi làm theo hướng dẫn trong Safari.') + copy];
+    if (ios) {
+      const v = safariVer(), steps26 = [`Bấm nút ${IC.more} ở <b>góc dưới bên phải</b> (cạnh thanh địa chỉ)`, `Chọn <b>Chia sẻ</b> ${IC.share}`, `Kéo bảng lên (hoặc bấm <b>Xem thêm</b>), chọn <b>Thêm vào MH chính</b> ${IC.add}`, 'Để công tắc <b>Mở dưới dạng ứng dụng web</b> ở trạng thái bật, bấm <b>Thêm</b>'];
+      const stepsOld = [`Bấm nút <b>Chia sẻ</b> ${IC.share} ở thanh dưới của Safari (iPad: ở góc trên bên phải)`, `Kéo bảng lên, chọn <b>Thêm vào MH chính</b> ${IC.add}`, 'Bấm <b>Thêm</b> ở góc trên bên phải'];
+      return ['Cài app lên iPhone / iPad', (v >= 26 || !v ? li(steps26) + note(`Máy iOS cũ hơn: bấm nút <b>Chia sẻ</b> ${IC.share} ở thanh dưới của Safari → <b>Thêm vào MH chính</b> → <b>Thêm</b>.`) : li(stepsOld) + note(`Không thấy nút ${IC.share} ở thanh dưới? Bấm nút ${IC.more} ở góc dưới bên phải → <b>Chia sẻ</b> → <b>Xem thêm</b> → <b>Thêm vào MH chính</b>.`))
+        + note('Vẫn không có mục <b>Thêm vào MH chính</b>? Kiểm tra Safari không ở chế độ <b>Riêng tư</b> (tab tối màu), rồi mở lại trang và thử lần nữa.')
+        + note('Sau khi cài, mở app từ màn hình chính và <b>đăng nhập lại một lần</b> (app trên iPhone không dùng chung đăng nhập với Safari).')];
+    }
     if (/samsungbrowser/i.test(ua)) return ['Cài app (Samsung Internet)', li(['Bấm nút <b>≡</b> (menu) ở thanh dưới', 'Chọn <b>Thêm trang vào</b> → <b>Màn hình chính</b>', 'Bấm <b>Thêm</b>'])];
     if (/coc_coc|coccoc/i.test(ua)) return ['Cài app (Cốc Cốc)', li(['Bấm nút <b>⋮</b> (menu)', 'Chọn <b>Thêm vào màn hình chính</b>', 'Bấm <b>Thêm</b>'])];
     return ['Cài app lên điện thoại', li(['Bấm nút <b>⋮</b> ở góc trên bên phải trình duyệt', 'Chọn <b>Cài đặt ứng dụng</b> hoặc <b>Thêm vào màn hình chính</b>', 'Bấm <b>Cài đặt</b> / <b>Thêm</b>'])];
   };
+  document.addEventListener('click', async e => {
+    const b = e.target.closest && e.target.closest('[data-copy-link]'); if (!b) return;
+    const url = location.origin + '/login.html';
+    try { await navigator.clipboard.writeText(url); LB.toast('Đã sao chép link — mở trình duyệt và dán vào thanh địa chỉ'); }
+    catch (err) { window.prompt('Sao chép link này rồi dán vào trình duyệt:', url); }
+  });
   async function install() {
     if (prompt) {   // hộp cài của trình duyệt; lỗi (hộp đã dùng / bị chặn) thì chuyển sang hướng dẫn
       try { await prompt.prompt(); const r = await prompt.userChoice; prompt = null; sync(); if (r && r.outcome === 'accepted') { hideBar(); LB.toast('Đã cài Learning with NA lên màn hình chính'); } return; } catch (e) { prompt = null; }

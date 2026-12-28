@@ -53,6 +53,7 @@
     '.ap-btn{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:50%;border:1px solid #e3e5ee;background:#fff;color:#1f2340;font-size:17px;line-height:1;cursor:pointer;padding:0;flex:none}' +
     '.ap-btn:hover{background:#f2f3fa}' +
     '.ap-float{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));right:12px;z-index:2147483000;box-shadow:0 2px 10px rgba(20,22,60,.18)}' +
+    'body:has(.lb-overlay) .ap-float{display:none}' +   /* hộp thoại đang mở: nút nổi không đè lên nút đóng × */
     '.ap-wrap{position:relative;display:inline-flex;flex:none}' +
     '.ap-panel{position:absolute;top:calc(100% + 8px);right:0;width:296px;max-width:calc(100vw / var(--ui-zoom,1) - 20px);box-sizing:border-box;background:#fff;color:#1f2340;border:1px solid #e3e5ee;border-radius:14px;box-shadow:0 12px 36px rgba(20,22,60,.22);padding:14px 16px 16px;z-index:2147483001;font-size:14px;text-align:left}' +
     '.ap-panel[hidden]{display:none}' +

@@ -182,6 +182,14 @@ h1,h2,h3,.logo,.section-title,.right-title{font-family:Montserrat,Inter,Arial,sa
 .pick-link{flex:none;border:0;background:none;color:#2a2b86;font-size:12px;font-weight:700;cursor:pointer;padding:2px 4px;font-family:inherit}
 .pick-link:hover{text-decoration:underline}
 .pick-cat{margin:14px 0 8px;font-size:11px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:#b45309}
+.pick-all{margin-left:8px;padding:2px 10px;border:1px solid #c9cdf5;border-radius:999px;background:#fff;color:#2a2b86;font-size:11px;font-weight:700;text-transform:none;letter-spacing:0;cursor:pointer;vertical-align:1px}
+.pick-all:hover{background:#eef0ff}
+/* Thanh thao tác các đề đã tick: dính đáy màn hình khi cuộn danh sách dài */
+.ex-acts{position:sticky;bottom:8px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding:10px 12px;border:1px solid #c9cdf5;border-radius:12px;background:#f5f6ff;box-shadow:0 6px 18px rgba(42,43,134,.12)}
+.ex-acts>span{font-size:13px;color:#2a2b86;margin-right:4px}
+.ex-acts small{flex-basis:100%;font-size:11px;color:#64748b}
+@media(max-width:600px){.pick{flex-wrap:wrap;row-gap:6px}.pick-name{min-width:4.5em;overflow-wrap:normal}
+  .ex-acts{position:static;box-shadow:none}.ex-acts .btn{flex:1 1 100%;white-space:normal;min-width:0}}
 .ex-mode{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 6px}
 .ex-mode label{display:flex;gap:8px;align-items:flex-start;padding:9px 12px;border:1px solid #e5e7ef;border-radius:10px;background:#fff;cursor:pointer;font-size:12px;color:#1e293b;min-width:0}
 .ex-mode label.on{border-color:#2a2b86;background:#f5f6ff}
@@ -1310,6 +1318,11 @@ html[data-theme=dark] .about-v5 .last span,html[data-theme=dark] .profile-flow s
 :where(html[data-theme=dark]) .pick-miss{color:#ea7171}
 :where(html[data-theme=dark]) .pick-link{color:var(--accent-ink,#c7c9ff)}
 :where(html[data-theme=dark]) .pick-cat{color:#ecad7d}
+:where(html[data-theme=dark]) .pick-all{background:#171a2b;color:var(--accent-ink,#c7c9ff);border-color:#323767}
+:where(html[data-theme=dark]) .pick-all:hover{background:#151936}
+:where(html[data-theme=dark]) .ex-acts{background:#141734;border-color:#323767}
+:where(html[data-theme=dark]) .ex-acts>span{color:var(--accent-ink,#c7c9ff)}
+:where(html[data-theme=dark]) .ex-acts small{color:#97a3b4}
 :where(html[data-theme=dark]) .ex-mode label{background:#171a2b;color:#c4cfe1;border-color:#3a425f}
 :where(html[data-theme=dark]) .ex-mode label.on{background:#141734}
 :where(html[data-theme=dark]) .ex-mode small{color:#97a3b4}
@@ -1461,6 +1474,7 @@ html[data-theme=dark] .about-v5 .last span,html[data-theme=dark] .profile-flow s
 :where(html[data-theme=dark]) .es-cap{color:#9ca0b1}
 :where(html[data-theme=dark]) [style*="background:#dcfce7"],:where(html[data-theme=dark]) [style*="background: #dcfce7"]{background:#173e25!important}
 :where(html[data-theme=dark]) [style*="background:#e0e7ff"],:where(html[data-theme=dark]) [style*="background: #e0e7ff"]{background:#161f3b!important}
+:where(html[data-theme=dark]) [style*="background:#e5e7eb"],:where(html[data-theme=dark]) [style*="background: #e5e7eb"]{background:#1f233a!important}
 :where(html[data-theme=dark]) [style*="background:#ecfdf3"],:where(html[data-theme=dark]) [style*="background: #ecfdf3"]{background:#153823!important}
 :where(html[data-theme=dark]) [style*="background:#eef0ff"],:where(html[data-theme=dark]) [style*="background: #eef0ff"]{background:#151936!important}
 :where(html[data-theme=dark]) [style*="background:#eef2ff"],:where(html[data-theme=dark]) [style*="background: #eef2ff"]{background:#151c36!important}
@@ -1479,6 +1493,7 @@ html[data-theme=dark] .about-v5 .last span,html[data-theme=dark] .profile-flow s
 :where(html[data-theme=dark]) [style*="background:#fffbeb"],:where(html[data-theme=dark]) [style*="background: #fffbeb"]{background:#373015!important}
 :where(html[data-theme=dark]) [style*="background:linear-gradient(90deg,#fffbeb,#fff)"],:where(html[data-theme=dark]) [style*="background: linear-gradient(90deg,#fffbeb,#fff)"]{background:linear-gradient(90deg,#373015,#171a2b)!important}
 :where(html[data-theme=dark]) [style^="color:#067647"],:where(html[data-theme=dark]) [style^="color: #067647"],:where(html[data-theme=dark]) [style*=";color:#067647"],:where(html[data-theme=dark]) [style*=";color: #067647"],:where(html[data-theme=dark]) [style*="; color:#067647"],:where(html[data-theme=dark]) [style*="; color: #067647"]{color:#9ff1cf!important}
+:where(html[data-theme=dark]) [style^="color:#111"],:where(html[data-theme=dark]) [style^="color: #111"],:where(html[data-theme=dark]) [style*=";color:#111"],:where(html[data-theme=dark]) [style*=";color: #111"],:where(html[data-theme=dark]) [style*="; color:#111"],:where(html[data-theme=dark]) [style*="; color: #111"]{color:#e0e1e6!important}
 :where(html[data-theme=dark]) [style^="color:#15803d"],:where(html[data-theme=dark]) [style^="color: #15803d"],:where(html[data-theme=dark]) [style*=";color:#15803d"],:where(html[data-theme=dark]) [style*=";color: #15803d"],:where(html[data-theme=dark]) [style*="; color:#15803d"],:where(html[data-theme=dark]) [style*="; color: #15803d"]{color:#94edb5!important}
 :where(html[data-theme=dark]) [style^="color:#166534"],:where(html[data-theme=dark]) [style^="color: #166534"],:where(html[data-theme=dark]) [style*=";color:#166534"],:where(html[data-theme=dark]) [style*=";color: #166534"],:where(html[data-theme=dark]) [style*="; color:#166534"],:where(html[data-theme=dark]) [style*="; color: #166534"]{color:#a5ebc0!important}
 :where(html[data-theme=dark]) [style^="color:#2a2b86"],:where(html[data-theme=dark]) [style^="color: #2a2b86"],:where(html[data-theme=dark]) [style*=";color:#2a2b86"],:where(html[data-theme=dark]) [style*=";color: #2a2b86"],:where(html[data-theme=dark]) [style*="; color:#2a2b86"],:where(html[data-theme=dark]) [style*="; color: #2a2b86"]{color:var(--accent-ink,#c7c9ff)!important}

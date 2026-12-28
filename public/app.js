@@ -3072,10 +3072,20 @@ function initBuilder() {
     if (xp) {
       const cats = new Map(); ex.forEach(e => (cats.get(e.cat) || cats.set(e.cat, []).get(e.cat)).push(e));
       const xcard = $('#exam-card'); if (xcard) xcard.hidden = !ex.size;
-      xp.innerHTML = ex.size ? `<div class="cfg-head"><span class="cfg-ico folder">📁</span><div><h3>Đề thi đã import</h3><p>Tick một hoặc nhiều đề để dùng làm nguồn câu hỏi</p></div></div><div class="ex-mode" role="radiogroup" aria-label="Cách dùng đề đã tick"><label class="${exWhole ? '' : 'on'}"><input type="radio" name="ex-mode" value="mix" ${exWhole ? '' : 'checked'}><span><b>Trộn câu các đề đã tick</b><small>Gộp câu của các đề thành ngân hàng; số câu, mức độ và số mã đề theo phần “Cấu trúc câu hỏi” bên dưới</small></span></label><label class="${exWhole ? 'on' : ''}"><input type="radio" name="ex-mode" value="whole" ${exWhole ? 'checked' : ''}><span><b>Giữ nguyên từng đề</b><small>Mỗi đề thành một mã đề, đúng thứ tự và số câu như đề gốc</small></span></label></div>${[...cats].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([cat, es]) => `<div class="pick-cat">${esc(cat)}</div><div class="pick-grid">${es.sort((a, b) => a.no - b.no).map(e => `<label class="pick${selExams.has(e.id) ? ' on' : ''}"><input type="checkbox" data-ex="${esc(e.id)}" ${selExams.has(e.id) ? 'checked' : ''}><span class="pick-name">${esc(e.name)}</span><span class="pick-n">${e.n} câu</span>${e.miss ? `<span class="pick-miss" title="Số câu chưa có đáp án">${e.miss} thiếu ĐA</span>` : ''}<button type="button" class="pick-link" data-exview="${esc(e.id)}" title="Xem chi tiết từng câu của đề này và sửa đáp án, dạng câu, lời giải">Xem / sửa</button></label>`).join('')}</div>`).join('')}` : '';
+      xp.innerHTML = ex.size ? `<div class="cfg-head"><span class="cfg-ico folder">📁</span><div><h3>Đề thi đã import</h3><p>Tick một hoặc nhiều đề để dùng làm nguồn câu hỏi</p></div></div><div class="ex-mode" role="radiogroup" aria-label="Cách dùng đề đã tick"><label class="${exWhole ? '' : 'on'}"><input type="radio" name="ex-mode" value="mix" ${exWhole ? '' : 'checked'}><span><b>Trộn câu các đề đã tick</b><small>Gộp câu của các đề thành ngân hàng; số câu, mức độ và số mã đề theo phần “Cấu trúc câu hỏi” bên dưới</small></span></label><label class="${exWhole ? 'on' : ''}"><input type="radio" name="ex-mode" value="whole" ${exWhole ? 'checked' : ''}><span><b>Giữ nguyên từng đề</b><small>Mỗi đề thành một mã đề, đúng thứ tự và số câu như đề gốc</small></span></label></div>${[...cats].sort((a, b) => a[0].localeCompare(b[0], 'vi')).map(([cat, es]) => `<div class="pick-cat">${esc(cat)} <button type="button" class="pick-all" data-excat="${esc(cat)}">${es.every(e => selExams.has(e.id)) ? 'Bỏ chọn nhóm' : `Chọn cả ${es.length} đề`}</button></div><div class="pick-grid">${es.sort((a, b) => a.no - b.no).map(e => `<label class="pick${selExams.has(e.id) ? ' on' : ''}"><input type="checkbox" data-ex="${esc(e.id)}" ${selExams.has(e.id) ? 'checked' : ''}><span class="pick-name">${esc(e.name)}</span><span class="pick-n">${e.n} câu</span>${e.miss ? `<span class="pick-miss" title="Số câu chưa có đáp án">${e.miss} thiếu ĐA</span>` : ''}<button type="button" class="pick-link" data-exview="${esc(e.id)}" title="Xem chi tiết từng câu của đề này và sửa đáp án, dạng câu, lời giải">Xem / sửa</button></label>`).join('')}</div>`).join('')}${selExams.size ? `<div class="ex-acts"><span>Đã tick <b>${selExams.size}</b> đề</span><button type="button" class="btn btn-blue sm" data-exact="assign">📤 Giao ${selExams.size} đề cho lớp</button><button type="button" class="btn btn-outline sm" data-exact="lib">📚 Đưa ${selExams.size} đề vào kho đề</button><button type="button" class="btn btn-outline sm" data-exact="none">Bỏ chọn hết</button><small>Mỗi đề thành một bài riêng, giữ nguyên câu hỏi và thứ tự như đề gốc.</small></div>` : ''}` : '';
       $$('[data-exview]', xp).forEach(btn => btn.onclick = e => { e.preventDefault(); e.stopPropagation(); openBankManager(renderBank, {exam: btn.dataset.exview}); });   // xem / sửa chi tiết ngay trong màn quản lý ngân hàng
       $$('input[name=ex-mode]', xp).forEach(r => r.onchange = () => { if (r.checked) exWhole = r.value === 'whole'; renderBank(); });
       $$('[data-ex]', xp).forEach(cb => cb.onchange = () => { if (cb.checked) selExams.add(cb.dataset.ex); else selExams.delete(cb.dataset.ex); renderBank(); });
+      $$('[data-excat]', xp).forEach(btn => btn.onclick = () => { const es = cats.get(btn.dataset.excat) || [], all = es.every(e => selExams.has(e.id)); es.forEach(e => { if (all) selExams.delete(e.id); else selExams.add(e.id); }); renderBank(); });
+      $$('[data-exact]', xp).forEach(btn => btn.onclick = () => {   // giao / đưa vào kho ngay các đề đã tick: mỗi đề một bài, không qua bước xem trước
+        const a = btn.dataset.exact; if (a === 'none') { selExams.clear(); return renderBank(); }
+        const c = {...cfg(), kindKey: 'exam', examIds: [...selExams], examWhole: true, useBank: false};
+        const vars = buildExamVariations(c), noKey = vars.reduce((n, v) => n + v.questions.filter(q => !hasAns(q)).length, 0);
+        if (!vars.length) return toast('Các đề đã tick chưa có câu hỏi nào');
+        if (noKey && !confirm(`${noKey} câu trong các đề đã tick chưa có đáp án nên sẽ không được chấm tự động. Vẫn tiếp tục?`)) return;
+        const cs = [...new Set(vars.map(v => v.questions[0] && v.questions[0].examCat).filter(Boolean))], title = cs.length === 1 ? cs[0] : 'Đề thi';
+        if (a === 'lib') openLibraryForm(title, vars, c).catch(e => toast(e.message)); else openAssign(title, vars, c);
+      });
     }
     if (sum && legacyCount()) {
       sum.innerHTML += `<br><button class="cfg-btn" id="legacy-go" style="margin-top:6px">⬆ Chuyển ${legacyCount()} câu cũ trên trình duyệt này lên máy chủ</button>`;
@@ -3322,8 +3332,10 @@ async function openAssign(title, variations, c) {
   let classes;
   try { classes = (await LB.api.get('/api/classes')).classes; } catch (e) { return toast(e.message); }
   if (!classes.length) return modal('<h2>Chưa có lớp học</h2><p style="font-size:13px">Bạn cần tạo lớp và cấp tài khoản cho học sinh trước khi giao bài.</p><a class="btn btn-blue" href="manage.html">Đến trang Lớp & học sinh</a>');
+  const manyOk = !!c.examWhole && variations.length > 1;   // nhiều đề nguyên: cho giao mỗi đề thành một bài riêng
   const m = modal(`<h2>📤 Giao bài cho lớp</h2>
-    <label class="lb-field"><span>TÊN BÀI</span><input id="as-t" maxlength="150" value="${esc(title)}"></label>
+    ${manyOk ? `<label class="lf-split"><input type="checkbox" id="as-many" checked><span><b>Giao mỗi đề thành một bài riêng (${variations.length} bài)</b><small>Học sinh làm đủ cả ${variations.length} đề. Tên bài = “Tên bài” + tên đề, ví dụ “${esc(title)} · ${esc(variations[0].name || variations[0].code)}”. Bỏ chọn để gộp thành một bài, mỗi học sinh làm một đề.</small></span></label>` : ''}
+    <label class="lb-field"><span id="as-tl">TÊN BÀI</span><input id="as-t" maxlength="150" value="${esc(title)}"></label>
     <label class="lb-field"><span>LỚP NHẬN BÀI</span><select id="as-c">${classes.map(k => `<option value="${k.id}">${esc(k.name)} · ${k.students} học sinh</option>`).join('')}</select></label>
     <label class="lb-field"><span>CÁCH PHÂN MÃ ĐỀ (${variations.length} mã đề)</span><select id="as-d">
       ${c.kindKey === 'personal' ? '<option value="adaptive">Cá nhân hóa — tự xếp mức theo điểm trung bình của từng học sinh</option>' : ''}
@@ -3352,6 +3364,10 @@ async function openAssign(title, variations, c) {
     <div class="lb-note">Học sinh chỉ nhận được đề (không có đáp án). Hệ thống tự chấm câu trắc nghiệm, đúng/sai, trả lời ngắn; câu tự luận giáo viên chấm riêng. Sau khi nộp, học sinh vào <b>Bài của tôi → 📖 Xem lại bài</b> để xem lại bài làm.</div>
     <button class="btn btn-blue" id="as-go">✓ Giao bài</button>`);
   if (variations.length < 2 && c.kindKey !== 'personal') $('#as-d', m.b).value = 'alt';
+  const many = () => !!($('#as-many', m.b) && $('#as-many', m.b).checked);
+  const syncMany = () => { const on = many(); $('#as-d', m.b).closest('.lb-field').hidden = on; $('#as-tl', m.b).textContent = on ? 'TÊN BÀI (ĐỨNG TRƯỚC TÊN TỪNG ĐỀ)' : 'TÊN BÀI'; if (on) { $('#as-d', m.b).value = 'alt'; $('#as-d', m.b).dispatchEvent(new Event('change')); } };
+  if ($('#as-many', m.b)) { $('#as-many', m.b).onchange = syncMany; syncMany(); }
+  const postedMany = new Set();
   const man = $('#as-man', m.b);
   let roster = [], pick = {};   // pick[student_id] = số thứ tự mã đề | 'free' | 'none'
   const drawMan = () => {
@@ -3474,6 +3490,21 @@ async function openAssign(title, variations, c) {
     const unverified = sendVars.reduce((n, v) => n + v.questions.filter(q => q.aiAns).length, 0);
     if (unverified && !confirm(`${unverified} câu trong bài này có đáp án do AI giải mà bạn CHƯA xác nhận. AI có thể sai và học sinh sẽ bị chấm theo đáp án đó.\\n\\nVẫn giao bài? (Hủy để vào “Quản lý & sửa đáp án” xem lại trước.)`)) return;
     btn.disabled = true;
+    if (many()) {   // mỗi đề một bài; thêm theo thứ tự ngược để “Bài đã giao” (mới nhất lên đầu) hiện đề số nhỏ trước
+      const common = {class_id: +$('#as-c', m.b).value, dist_mode: 'alt', due_at: dv ? Math.floor(new Date(dv).getTime() / 1000) : null, duration_min: +$('#as-min', m.b).value || 0,
+        max_attempts: +$('#as-try', m.b).value || 1, show_result: show, count_bonus: $('#as-cb', m.b).checked, count_penalty: $('#as-cn', m.b).checked, proctor: $('#as-pr', m.b).checked, proctor_max: Math.max(0, Math.min(50, Math.floor(+$('#as-prm', m.b).value) || 0))};
+      const list = [...variations].sort((a, b) => String(a.name).localeCompare(String(b.name), 'vi', {numeric: true})).reverse();
+      let students = 0;
+      for (const v of list) {
+        if (postedMany.has(v)) continue;   // bấm lại sau lỗi giữa chừng: không giao trùng
+        const name = `${t} · ${v.name || v.code}`.slice(0, 150);
+        toast(`Đang giao bài ${postedMany.size + 1}/${list.length}...`);
+        try { const r = await LB.api.post('/api/assignments', {...common, title: name, exam: {title: name, subject: c.subject, grade: c.grade, topic: c.topic, variations: [{code: v.code, name: v.name, desc: v.desc, questions: v.questions}]}}); postedMany.add(v); students = r.students; }
+        catch (e) { btn.disabled = false; return toast(`Đã giao ${postedMany.size}/${list.length} bài; dừng ở “${name}”: ${e.message}. Bấm “Giao bài” lần nữa để giao tiếp các đề còn lại.`); }
+      }
+      m.close();
+      return modal(`<h2>✓ Đã giao ${postedMany.size} bài</h2><p style="font-size:13px">Mỗi đề là một bài riêng, đã giao cho <b>${students}</b> học sinh của lớp. Học sinh đăng nhập sẽ thấy các bài ở mục <b>Bài của tôi</b>.</p><div class="lb-row"><a class="btn btn-blue" href="manage.html">Xem kết quả & quản lý</a></div>`);
+    }
     try {
       const r = await LB.api.post('/api/assignments', {
         title: t, class_id: +$('#as-c', m.b).value, dist_mode: sendMode,
