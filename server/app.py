@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import http.server
 import json
+import math
 import mimetypes
 import os
 import random
@@ -613,6 +614,38 @@ def valid_img_id(v):
     return isinstance(v, str) and bool(re.fullmatch(r"[a-f0-9]{16,40}", v))
 
 
+def check_points(q):
+    """Kiểm tra thang điểm (pts) và các ý tự luận (parts) của câu hỏi; bỏ trường rỗng và khóa lạ."""
+    def num(v, lo_ok):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and (0 < v or (lo_ok and v == 0)) and v <= 100
+    if q.get("pts") is None:
+        q.pop("pts", None)
+    elif not num(q["pts"], False):
+        raise ApiError(400, "Câu hỏi không hợp lệ (điểm của câu phải lớn hơn 0, tối đa 100)")
+    parts = q.get("parts")
+    if parts is None:
+        q.pop("parts", None)
+        return
+    if not isinstance(parts, list) or len(parts) > 30:
+        raise ApiError(400, "Câu hỏi không hợp lệ (tối đa 30 ý)")
+    out, seen = [], set()
+    for p in parts:
+        k = p.get("k", "") if isinstance(p, dict) else None
+        ans = p.get("ans") if isinstance(p, dict) else None
+        if not isinstance(k, str) or len(k) > 12 or k in seen or (ans is not None and (not isinstance(ans, str) or len(ans) > 60)):
+            raise ApiError(400, "Câu hỏi không hợp lệ (nhãn hoặc đáp số của ý)")
+        seen.add(k)
+        item = {"k": k}
+        if ans and ans.strip():
+            item["ans"] = ans.strip()
+        if p.get("pts") is not None:
+            if not num(p["pts"], True):
+                raise ApiError(400, "Câu hỏi không hợp lệ (điểm của ý)")
+            item["pts"] = p["pts"]
+        out.append(item)
+    q["parts"] = out
+
+
 def clean_question(q):
     if not isinstance(q, dict) or not isinstance(q.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", q["id"]):
         raise ApiError(400, "Câu hỏi không hợp lệ (id)")
@@ -621,6 +654,7 @@ def clean_question(q):
     for k in ("img", "solImg"):
         if q.get(k) is not None and not valid_img_id(q[k]):
             raise ApiError(400, "Câu hỏi không hợp lệ (ảnh)")
+    check_points(q)
     q["q"] = clean_html(q["q"])
     if "sol" in q:
         q["sol"] = clean_html(q["sol"])
@@ -635,7 +669,8 @@ def drop_image_if_unused(con, img):
     used = con.execute("SELECT 1 FROM bank WHERE data LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone() or \
         con.execute("SELECT 1 FROM exams WHERE variations LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone() or \
         con.execute("SELECT 1 FROM photo_exams WHERE pages LIKE ? OR qimgs LIKE ? LIMIT 1", (f'%"{img}"%', f'%"{img}"%')).fetchone() or \
-        con.execute("SELECT 1 FROM practice WHERE questions LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone()
+        con.execute("SELECT 1 FROM practice WHERE questions LIKE ? OR answers LIKE ? LIMIT 1", (f'%"{img}"%', f'%"{img}"%')).fetchone() or \
+        con.execute("SELECT 1 FROM submissions WHERE answers LIKE ? LIMIT 1", (f'%"{img}"%',)).fetchone()
     if not used:
         con.execute("DELETE FROM images WHERE id=?", (img,))
 
@@ -750,6 +785,7 @@ def check_variations(vs):
                 q["sol"] = clean_html(q["sol"])
             if any(q.get(k) is not None and not valid_img_id(q[k]) for k in ("img", "solImg")):
                 raise ApiError(400, "Có câu hỏi không hợp lệ trong đề (ảnh)")
+            check_points(q)
         item = {"code": str(v.get("code") or f"Mã đề {101 + i}")[:30], "name": str(v.get("name") or f"Đề số {i + 1}")[:60],
                 "desc": str(v.get("desc") or "")[:120], "questions": qs}
         if v.get("pages") is not None:   # đề từ ảnh: các trang ảnh của đề
@@ -998,26 +1034,17 @@ def r_sub_get(c):
     spent = spent_of(s)
     return {"student": stu["name"], "questions": qs, "code": ex[s["variation"]]["code"],
             "answers": json.loads(s["answers"] or "[]"), "details": json.loads(s["details"] or "[]"), "score": s["score"], "max": s["max_score"],
-            "manual": manual, "submitted": bool(s["submitted_at"]), "started_at": s["started_at"], "submitted_at": s["submitted_at"], "spent_sec": spent,
+            "manual": manual, "points": grading.is_weighted(qs), "submitted": bool(s["submitted_at"]), "started_at": s["started_at"], "submitted_at": s["submitted_at"], "spent_sec": spent,
             "sec_per_q": round(spent / len(qs), 1) if spent is not None and qs else None, "fast": fast_flag(spent, len(qs), None)[0],
             "proctor": proctor_view(s), "proctor_labels": PROCTOR_KINDS}
 
 
 def recompute_score(con, sub):
-    """Điểm = tổng điểm câu chấm tự động + điểm giáo viên chấm tay (mỗi câu tối đa 1 điểm).
-    Câu tự luận chưa được chấm chưa tính vào điểm tối đa."""
-    details = json.loads(sub["details"] or "[]")
+    """Điểm = câu chấm tự động + ý tự luận tự chấm + điểm giáo viên chấm tay, theo thang điểm của đề (xem grading.totals)."""
     manual = {r["qi"]: r["score"] for r in con.execute("SELECT qi,score FROM essay_grades WHERE submission_id=?", (sub["id"],)).fetchall()}
-    total, mx = 0.0, 0
-    for i, d in enumerate(details):
-        if d.get("score") is not None:
-            total += d["score"]
-            mx += 1
-        elif i in manual:
-            total += manual[i]
-            mx += 1
-    con.execute("UPDATE submissions SET score=?, max_score=? WHERE id=?", (round(total, 2), mx, sub["id"]))
-    return round(total, 2), mx
+    total, mx = grading.totals(json.loads(sub["details"] or "[]"), manual)
+    con.execute("UPDATE submissions SET score=?, max_score=? WHERE id=?", (total, mx, sub["id"]))
+    return total, mx
 
 
 @route("POST", r"/api/submissions/(\d+)/fix-answer", TEACHER_ROLES)
@@ -1338,6 +1365,59 @@ def r_variations(c):
     return {"variations": [{"idx": i, "code": v["code"], "name": v["name"], "desc": v["desc"], "count": len(v["questions"])} for i, v in enumerate(ex)]}
 
 
+ESSAY_MAX_TEXT, ESSAY_MAX_PHOTOS, ANSWERS_MAX = 20000, 8, 200000
+
+
+def normalize_answers(con, user_id, qs, answers) -> list:
+    """Chuẩn hóa bài làm câu tự luận: chuỗi (kiểu cũ) hoặc {text, photos, parts}; chỉ giữ ảnh do chính học sinh tải lên."""
+    out = list(answers)
+    for i, (q, a) in enumerate(zip(qs, out)):
+        if q.get("t") != "essay":
+            continue
+        if isinstance(a, str):
+            out[i] = a[:ESSAY_MAX_TEXT]
+            continue
+        if not isinstance(a, dict):
+            out[i] = None
+            continue
+        d = {}
+        if isinstance(a.get("text"), str):
+            d["text"] = a["text"][:ESSAY_MAX_TEXT]
+        if isinstance(a.get("photos"), list):
+            photos = []
+            for x in a["photos"][:50]:
+                if len(photos) < ESSAY_MAX_PHOTOS and valid_img_id(x) and x not in photos and \
+                        con.execute("SELECT 1 FROM images WHERE id=? AND owner_id=?", (x, user_id)).fetchone():
+                    photos.append(x)
+            d["photos"] = photos
+        if isinstance(a.get("parts"), dict):
+            d["parts"] = {k: v[:60] for k, v in list(a["parts"].items())[:30] if len(k) <= 12 and isinstance(v, str)}
+        out[i] = d
+    if len(json.dumps(out, ensure_ascii=False)) > ANSWERS_MAX:
+        raise ApiError(400, "Bài làm quá dài — hãy rút gọn phần tự luận hoặc chụp ảnh bài làm")
+    return out
+
+
+@route("POST", "/api/answer-photos", ("student",))
+def r_answer_photo(c):
+    """Học sinh chụp bài làm tự luận (JPEG/PNG, tối đa 3 MB, 80 ảnh mỗi 24 giờ)."""
+    if c.con.execute("SELECT COUNT(*) n FROM images WHERE owner_id=? AND kind='answer' AND created_at>?", (c.user["id"], db.now() - 86400)).fetchone()["n"] >= 80:
+        raise ApiError(429, "Bạn đã tải quá nhiều ảnh bài làm hôm nay, hãy thử lại sau")
+    data = c.body.get("data") or ""
+    m = re.fullmatch(r"data:(image/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)", data) if isinstance(data, str) else None
+    if not m:
+        raise ApiError(400, "Ảnh không hợp lệ (chỉ nhận JPEG/PNG)")
+    try:
+        raw = base64.b64decode(m.group(2))
+    except ValueError:
+        raise ApiError(400, "Ảnh không hợp lệ (chỉ nhận JPEG/PNG)")
+    if len(raw) > 3 * 1024 * 1024:
+        raise ApiError(400, "Ảnh quá lớn (tối đa 3 MB)")
+    iid = secrets.token_hex(12)
+    c.con.execute("INSERT INTO images(id,owner_id,mime,data,created_at,kind) VALUES(?,?,?,?,?,'answer')", (iid, c.user["id"], m.group(1), raw, db.now()))
+    return {"id": iid}
+
+
 @route("POST", r"/api/assignments/(\d+)/submit", ("student",))
 def r_submit(c):
     a, link = student_assignment(c, int(c.p[0]))
@@ -1352,15 +1432,17 @@ def r_submit(c):
     now = db.now()
     late = 1 if (a["duration_min"] and now > sub["started_at"] + a["duration_min"] * 60 + 60) or (a["due_at"] and now > a["due_at"] + 60) else 0
     # lưu bài làm không kèm đáp án; đáp án và lời giải được gắn lúc học sinh xem lại (theo chế độ giáo viên chọn)
+    answers = normalize_answers(c.con, c.user["id"], qs, answers)
     sc, mx, details = grading.grade(qs, answers, reveal=False)
     c.con.execute("UPDATE submissions SET answers=?, score=?, max_score=?, details=?, late=?, submitted_at=? WHERE id=?",
-                  (json.dumps(answers, ensure_ascii=False)[:200000], sc, mx, json.dumps(details, ensure_ascii=False), late, now, sub["id"]))
+                  (json.dumps(answers, ensure_ascii=False), sc, mx, json.dumps(details, ensure_ascii=False), late, now, sub["id"]))
     if a["proctor"] and c.body.get("proctor_auto") is True:   # trình duyệt tự nộp vì vi phạm đủ số lần giáo viên đặt
         pr = proctor_load(sub)
         pr["auto"] = True
         proctor_save(c.con, sub["id"], pr)
     res = {"score": sc, "max": mx, "score10": score10(sc, mx), "late": bool(late), "essay": sum(1 for q in qs if q.get("t") == "essay"),
-           "submission_id": sub["id"]}
+           "essay_pending": sum(1 for d in details if d["t"] == "essay" and not d.get("auto", {}).get("all")),
+           "points": grading.is_weighted(qs), "submission_id": sub["id"]}
     if can_reveal(a, now):
         res["details"] = grading.reveal_details(qs, details)
         res["questions"] = [grading.sanitize_question(q) for q in qs]
@@ -1395,7 +1477,7 @@ def r_my_review(c):
     reveal = can_reveal(a)
     out = {"title": a["title"], "code": v["code"], "attempt": s["attempt"], "score": s["score"], "max": s["max_score"],
            "score10": score10(s["score"], s["max_score"]), "submitted_at": s["submitted_at"], "late": bool(s["late"]), "reveal": reveal,
-           "pages": var_pages(v), "questions": [grading.sanitize_question(q) for q in qs],
+           "points": grading.is_weighted(qs), "pages": var_pages(v), "questions": [grading.sanitize_question(q) for q in qs],
            "details": grading.reveal_details(qs, details, manual) if reveal else grading.hide_details(details, manual)}
     if not reveal:
         out["reveal_note"] = reveal_note(a)
@@ -1436,7 +1518,7 @@ REPORT_MAX_IMAGES = 3
 @route("POST", "/api/reports/image", ("student",))
 def r_report_image(c):
     """Học sinh tải ảnh đính kèm báo cáo (chụp lời giải / sách / đề gốc…). Tối đa 3 MB, 30 ảnh mỗi ngày."""
-    if c.con.execute("SELECT COUNT(*) n FROM images WHERE owner_id=? AND created_at>?", (c.user["id"], db.now() - 86400)).fetchone()["n"] >= 30:
+    if c.con.execute("SELECT COUNT(*) n FROM images WHERE owner_id=? AND kind<>'answer' AND created_at>?", (c.user["id"], db.now() - 86400)).fetchone()["n"] >= 30:
         raise ApiError(429, "Bạn đã tải quá nhiều ảnh hôm nay, hãy thử lại vào ngày mai")
     data = c.body.get("data") or ""
     m = re.fullmatch(r"data:(image/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)", data)
@@ -2102,6 +2184,7 @@ def r_practice_submit(c):
     if not isinstance(answers, list) or len(answers) > 100:
         raise ApiError(400, "Dữ liệu bài làm không hợp lệ")
     qs = json.loads(p["questions"])
+    answers = normalize_answers(c.con, c.user["id"], qs, answers)
     new_scheme = p["scheme"] == 1
     sc, mx, details = grading.grade_points(qs, answers, reveal=True) if new_scheme else grading.grade(qs, answers, reveal=True)
     now = db.now()
@@ -2117,7 +2200,7 @@ def r_practice_submit(c):
     spent = max(0, now - p["started_at"])
     return {"score": sc, "max": mx, "score10": score10(sc, mx), "late": False, "essay": 0, "details": details,
             "pages": json.loads(p["pages"] or "[]"), "questions": [grading.sanitize_question(q) for q in qs], "bonus": bonus,
-            "points": new_scheme, "spent_sec": spent, "duration_min": p["duration_min"],
+            "points": new_scheme or grading.is_weighted(qs), "spent_sec": spent, "duration_min": p["duration_min"],
             "overtime": bool(p["duration_min"]) and spent > p["duration_min"] * 60 + 15}
 
 
@@ -2145,7 +2228,7 @@ def practice_review(p, teacher=False, con=None):
         details = grading.hide_details(details)
     return {"title": p["title"], "score": p["score"], "max": p["max_score"], "score10": score10(p["score"], p["max_score"]),
             "details": details, "pages": json.loads(p["pages"] or "[]"), "questions": [view(q) for q in qs], "answers": json.loads(p["answers"] or "[]"),
-            "points": p["scheme"] == 1, "spent_sec": max(0, p["submitted_at"] - p["started_at"]), "duration_min": p["duration_min"]}
+            "points": p["scheme"] == 1 or grading.is_weighted(qs), "spent_sec": max(0, p["submitted_at"] - p["started_at"]), "duration_min": p["duration_min"]}
 
 
 @route("GET", "/api/practice", ("student",))
@@ -4808,7 +4891,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             origin = self.headers.get("Origin")
             if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
                 raise ApiError(403, "Nguồn yêu cầu không hợp lệ")
-            if n > MAX_JSON and not (path in ("/api/posts", "/api/img", "/api/photo-exams/img") or path.startswith("/api/bank") or (method == "PATCH" and path.startswith("/api/posts/"))):
+            if n > MAX_JSON and not (path in ("/api/posts", "/api/img", "/api/photo-exams/img", "/api/answer-photos") or path.startswith("/api/bank") or (method == "PATCH" and path.startswith("/api/posts/"))):
                 raise ApiError(413, "Dữ liệu gửi lên quá lớn")
             if raw:
                 try:

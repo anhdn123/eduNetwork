@@ -435,6 +435,9 @@ def init():
     # nâng cấp CSDL cũ: thêm cột số phút đi muộn cho bảng điểm danh
     if "late_min" not in [r[1] for r in con.execute("PRAGMA table_info(attendance)").fetchall()]:
         con.execute("ALTER TABLE attendance ADD COLUMN late_min INTEGER NOT NULL DEFAULT 0")
+    # loại ảnh: 'answer' = ảnh chụp bài làm tự luận (giới hạn số lượng riêng)
+    if "kind" not in [r[1] for r in con.execute("PRAGMA table_info(images)").fetchall()]:
+        con.execute("ALTER TABLE images ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
     # bài đăng cũ chỉ có một tệp (posts.file_id) → chuyển sang bảng nhiều tệp (chạy lại an toàn)
     con.execute("INSERT OR IGNORE INTO post_files(post_id, file_id, ord) SELECT id, file_id, 0 FROM posts WHERE file_id IS NOT NULL")
     con.commit()

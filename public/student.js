@@ -27,7 +27,7 @@ async function draw() {
         ${a.attempts ? `<button class="btn btn-outline sm" data-rv="1">📖 Xem lại bài${a.reveal ? ' · đáp án & lời giải' : ''}</button>` : ''}
         ${a.attempts && !a.reveal && a.show_result === 2 ? '<span style="font-size:11px;color:#667085">Đáp án và lời giải sẽ mở sau khi hết hạn nộp.</span>' : ''}</div></div>`;
   }).join('') : '<div class="card empty">Giáo viên chưa giao bài nào cho bạn.<br>Khi có bài mới, bài sẽ hiện ở đây.</div>';
-  $$('[data-go]').forEach(b => b.onclick = () => start(A.find(x => x.id === +b.closest('[data-a]').dataset.a)));
+  $$('[data-a] [data-go]').forEach(b => b.onclick = () => start(A.find(x => x.id === +b.closest('[data-a]').dataset.a)));
   $$('[data-rv]').forEach(b => b.onclick = () => review(A.find(x => x.id === +b.closest('[data-a]').dataset.a)).catch(e => toast(e.message)));
 }
 
@@ -92,7 +92,7 @@ async function review(a, subId) {
   const m = modal(`<h2>📖 Xem lại · ${esc(r.title)} · ${esc(r.code)}</h2>
     ${subs.length > 1 ? `<div class="lb-tabs" style="margin-bottom:8px">${subs.slice().reverse().map(s => `<button data-sub="${s.id}" class="${s.id === id ? 'on' : ''}">Lần ${s.attempt} · ${fmtScore(s.score10)}</button>`).join('')}</div>` : ''}
     <div style="display:flex;gap:14px;align-items:baseline;flex-wrap:wrap;margin:4px 0 10px"><div class="res-big" style="font-size:34px">${r.score10 == null ? '—' : fmtScore(r.score10)}<small style="font-size:14px;color:#667085"> / 10</small></div>
-      <div style="font-size:12px;color:#475467">Lần làm thứ ${r.attempt} · nộp lúc ${fmtDate(r.submitted_at)} · đúng ${fmtScore(r.score)}/${r.max} câu chấm tự động${r.late ? ' · <b style="color:#b91c1c">nộp trễ</b>' : ''}</div></div>
+      <div style="font-size:12px;color:#475467">Lần làm thứ ${r.attempt} · nộp lúc ${fmtDate(r.submitted_at)} · ${r.points ? `${fmtScore(r.score)}/${fmtScore(r.max)} điểm` : `đúng ${fmtScore(r.score)}/${r.max} câu chấm tự động`}${r.late ? ' · <b style="color:#b91c1c">nộp trễ</b>' : ''}${r.details.some(d => d.t === 'essay' && d.manual == null && !(d.auto && d.auto.all)) ? ' · <b>Phần tự luận đang chờ giáo viên chấm</b>' : ''}</div></div>
     ${r.reveal ? '<div class="lb-note">Câu <b style="color:#166534">viền xanh</b> là làm đúng, <b style="color:#b91c1c">viền đỏ</b> là làm sai. Đọc kỹ đáp án đúng và <b>📘 lời giải chi tiết</b> để biết mình sai ở đâu.</div>'
       : `<div class="lb-note" style="background:#fff7ed;border-color:#fed7aa;color:#9a3412">${esc(r.reveal_note || 'Giáo viên chưa cho xem đáp án.')} Hiện bạn xem được bài làm của mình và câu nào đúng/sai.</div>`}
     <div>${LBX.reviewHTML(r.questions, r.details, undefined, r.reveal ? rep : undefined, undefined, phPg(r))}</div>`, true);

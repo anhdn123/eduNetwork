@@ -1876,6 +1876,109 @@ class ApiTest(unittest.TestCase):
         bank = {q["id"]: q for q in lan.get("/api/bank")[1]["questions"]}
         self.assertEqual((bank["tl1"]["ans"], bank["tl2"]["ans"]), (1, "7"))                        # chỉ số theo thứ tự gốc của ngân hàng ("20")
 
+    def test_zz_essay_exam(self):
+        """Đề trắc nghiệm + tự luận theo thang điểm: ý có đáp số tự chấm, chấm tay ghi đè, ảnh bài làm, không lộ đáp số trước khi được xem."""
+        png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        lan = self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        cid = lan.post("/api/classes", {"name": "TULUAN", "grade": "8"})[1]["id"]
+        accs = lan.post("/api/students/bulk", {"class_id": cid, "rows": ["Luận Một", "Luận Hai"]})[1]["accounts"]
+        s1, s2 = self.C(), self.C()
+        s1.post("/api/login", {"username": accs[0]["username"], "password": accs[0]["password"]})
+        s2.post("/api/login", {"username": accs[1]["username"], "password": accs[1]["password"]})
+        # --- tải ảnh bài làm ---
+        self.assertEqual(lan.post("/api/answer-photos", {"data": png})[0], 403)
+        self.assertEqual(self.C().post("/api/answer-photos", {"data": png})[0], 401)
+        for bad in ("data:image/gif;base64,AAAA", "data:image/png;base64,A", "", 5):
+            self.assertEqual(s1.post("/api/answer-photos", {"data": bad})[0], 400, bad)
+        st, r = s1.post("/api/answer-photos", {"data": png})
+        self.assertEqual(st, 200, r)
+        mine = r["id"]
+        theirs = s2.post("/api/answer-photos", {"data": png})[1]["id"]
+        db.init()   # nâng cấp CSDL chạy lại an toàn
+        # --- kiểm tra đầu vào câu hỏi ---
+        base = {"id": "es1", "t": "essay", "q": "Bài 1"}
+        bad_q = [{"pts": 0}, {"pts": -1}, {"pts": 101}, {"pts": "2"}, {"pts": True}, {"parts": "x"}, {"parts": [1]},
+                 {"parts": [{"k": 1}]}, {"parts": [{"k": "a" * 13}]}, {"parts": [{"k": "a", "ans": 5}]}, {"parts": [{"k": "a", "ans": "1" * 61}]},
+                 {"parts": [{"k": "a", "pts": -1}]}, {"parts": [{"k": "a", "pts": "1"}]}, {"parts": [{"k": "a"}, {"k": "a"}]},
+                 {"parts": [{"k": str(i)} for i in range(31)]}]
+        for extra in bad_q:
+            self.assertEqual(lan.post("/api/bank/sync", {"upsert": [{**base, **extra}]})[0], 400, extra)
+            body = {"title": "x", "class_id": cid, "exam": {"variations": [{"questions": [{**base, **extra}]}]}}
+            self.assertEqual(lan.post("/api/assignments", body)[0], 400, extra)
+        # --- đề 10 điểm: 8 câu trắc nghiệm 0,25 + 3 bài tự luận 2,5 + 4 + 1,5 ---
+        mc = [{**mcq(100 + i, 0), "pts": 0.25} for i in range(8)]
+        e1 = {"id": "es1", "t": "essay", "q": "Bài 1 (2,5 điểm).", "pts": 2.5,
+              "parts": [{"k": "1a", "ans": "34,1"}, {"k": "1b", "ans": "0,5", "pts": 0.5}, {"k": "2", "ans": "-2; 7", "pts": 1}]}
+        e2 = {"id": "es2", "t": "essay", "q": "Bài 2 (4 điểm).", "pts": 4, "parts": [{"k": "a", "ans": "3"}, {"k": "b"}]}
+        e3 = {"id": "es3", "t": "essay", "q": "Bài 3 (1,5 điểm).", "pts": 1.5}
+        self.assertEqual(lan.post("/api/bank/sync", {"upsert": [e1, e2, e3]})[0], 200)
+        body = {"title": "Trộn", "class_id": cid, "duration_min": 0, "show_result": 0, "exam": {"variations": [{"code": "T1", "questions": mc + [e1, e2, e3]}]}}
+        st, r = lan.post("/api/assignments", body)
+        self.assertEqual(st, 200, r)
+        aid = r["id"]
+        start = s1.post(f"/api/assignments/{aid}/start")[1]
+        shown = json.dumps(start["questions"], ensure_ascii=False)
+        self.assertNotIn('"ans"', shown)
+        self.assertNotIn("34,1", shown)
+        self.assertEqual(start["questions"][0]["pts"], 0.25)
+        q1 = start["questions"][8]
+        self.assertEqual(q1["pts"], 2.5)
+        self.assertEqual([(p["k"], p["auto"], p["pts"]) for p in q1["parts"]], [("1a", True, 1.0), ("1b", True, 0.5), ("2", True, 1)])
+        self.assertEqual([p["auto"] for p in start["questions"][9]["parts"]], [True, False])
+        work1 = {"text": "bài giải", "photos": [mine, theirs, "khong-hop-le", "0" * 24, mine], "parts": {"1a": "34.1", "1b": "2", "2": "7;-2", "la": 3}}
+        answers = [0] * 6 + [1, 1] + [work1, {"parts": {"a": "3"}}, "chuỗi kiểu cũ"]
+        st, res = s1.post(f"/api/assignments/{aid}/submit", {"answers": answers})
+        self.assertEqual(st, 200, res)
+        self.assertNotIn("details", res)
+        self.assertEqual((res["points"], res["essay"], res["essay_pending"]), (True, 3, 2))
+        # trắc nghiệm 6 × 0,25 = 1,5 · bài 1: 1 + 1 · bài 2 ý a: 2 (ý b chưa chấm) · bài 3 chưa chấm
+        self.assertEqual((res["score"], res["max"]), (5.5, 2 + 2.5 + 2))
+        sub = res["submission_id"]
+        rv = s1.get(f"/api/assignments/{aid}/my/{sub}")[1]
+        self.assertFalse(rv["reveal"])
+        hidden = json.dumps(rv, ensure_ascii=False)
+        for leak in ("parts_key", '"ans"', '"key"', "34,1"):
+            self.assertNotIn(leak, hidden)
+        self.assertEqual(rv["details"][8]["auto"], {"pts": 2, "max": 2.5, "all": True, "parts": {"1a": True, "1b": False, "2": True}})
+        self.assertEqual(rv["details"][9]["auto"], {"pts": 2, "max": 2, "all": False, "parts": {"a": True}})
+        self.assertNotIn("auto", rv["details"][10])
+        self.assertIsNone(rv["details"][8]["score"])
+        got = lan.get(f"/api/submissions/{sub}")[1]
+        self.assertEqual(got["answers"][8], {"text": "bài giải", "photos": [mine], "parts": {"1a": "34.1", "1b": "2", "2": "7;-2"}})
+        self.assertEqual(got["answers"][10], "chuỗi kiểu cũ")
+        self.assertTrue(got["points"])
+        # ảnh đang có bài làm dùng thì không bị dọn
+        lan.post("/api/bank/sync", {"upsert": [{"id": "es9", "t": "essay", "q": "x", "img": mine}]})
+        lan.post("/api/bank/sync", {"delete": ["es9"]})
+        self.assertEqual(lan.get(f"/api/img/{mine}", raw=True)[0], 200)
+        # --- chấm tay (phân số × pts) ghi đè máy chấm; bỏ điểm tay thì quay lại điểm máy ---
+        st, r = lan.post(f"/api/submissions/{sub}/grade", {"grades": {"9": 0.75, "10": 1}})
+        self.assertEqual((st, r["score"], r["max"], r["score10"]), (200, 8, 10, 8))
+        r = lan.post(f"/api/submissions/{sub}/grade", {"grades": {"8": 1}})[1]
+        self.assertEqual((r["score"], r["max"], r["score10"]), (8.5, 10, 8.5))
+        # sửa đáp án trắc nghiệm → chấm lại, giữ điểm chấm tay và điểm tự chấm
+        st, r = lan.post(f"/api/submissions/{sub}/fix-answer", {"qi": 6, "answer": 1})
+        self.assertEqual((st, r["score"], r["max"]), (200, 8.75, 10), r)
+        r = lan.post(f"/api/submissions/{sub}/grade", {"grades": {"8": None}})[1]
+        self.assertEqual((r["score"], r["max"]), (8.25, 10))
+        # --- được xem đáp án: có parts_key, câu trắc nghiệm có điểm ---
+        self.assertEqual(lan.patch(f"/api/assignments/{aid}", {"show_result": True})[0], 200)
+        rv = s1.get(f"/api/assignments/{aid}/my/{sub}")[1]
+        self.assertEqual(rv["details"][8]["parts_key"], {"1a": "34,1", "1b": "0,5", "2": "-2; 7"})
+        self.assertEqual(rv["details"][9]["parts_key"], {"a": "3"})
+        self.assertEqual(rv["details"][9]["manual"], 0.75)
+        self.assertEqual((rv["score"], rv["max"], rv["points"]), (8.25, 10, True))
+        # xem ngay sau khi nộp; làm sai / bỏ trống: ý tự chấm tính 0 điểm vào tối đa, ảnh người khác bị loại
+        s2.post(f"/api/assignments/{aid}/start")
+        res = s2.post(f"/api/assignments/{aid}/submit", {"answers": [0] * 8 + [{"parts": {"2": "7"}, "photos": [mine]}, None, 12]})[1]
+        self.assertEqual((res["score"], res["max"]), (1.75, 2 + 2.5 + 2))
+        d = res["details"]
+        self.assertEqual(d[8]["auto"]["parts"], {"1a": False, "1b": False, "2": False})
+        self.assertEqual(d[8]["given"]["photos"], [])
+        self.assertIsNone(d[10]["given"])
+        self.assertIn("parts_key", d[8])
+
     def test_zz_fix_answer_from_submission(self):
         """Giáo viên xem bài làm thấy đáp án sai → sửa ngay: ngân hàng + đề đã giao (kể cả mã đề đảo phương án) được sửa, mọi bài đã nộp chấm lại; điểm chấm tay tự luận được giữ; kiểm tra quyền và dữ liệu."""
         lan, binh = self.C(), self.C()

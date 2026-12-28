@@ -264,6 +264,27 @@ process.on('exit', cleanup);
     check('đã xác nhận: không còn cờ AI, đáp án vẫn giữ', !aq('ai1').aiAns && aq('ai1').ans === 1 && aq('ai3').ans === '3,5');
     await api('post', '/api/bank/sync', {delete: ['ai1', 'ai2', 'ai3']});
 
+    // 3-tl. sửa thang điểm và đáp số từng ý của câu tự luận trong “Quản lý ngân hàng”: sửa đáp số gợi ý → bỏ cờ chờ xác nhận
+    await api('post', '/api/bank/sync', {upsert: [{id: 'tl1', t: 'essay', lv: 3, subject: 'Toán', grade: '9', topic: 'TL thử', src: 'tl.pdf', q: 'Bài 1. a) Tính 2 + 3. b) Chứng minh.', sol: '', pts: 2, parts: [{k: 'a', ans: '6'}, {k: 'b'}], aiAns: {c: 'low', n: 'Đáp số gợi ý từ lời giải'}}]});
+    await nav('teacher-builder.html');
+    await waitFor("document.querySelector('[data-act=bank-manage]')", 8);
+    await click('[data-act=bank-manage]');
+    await waitFor("document.getElementById('bk-tp')", 8, 'quản lý ngân hàng');
+    await ev("(() => { const s = document.getElementById('bk-tp'); s.value = 'TL thử'; s.dispatchEvent(new Event('change', {bubbles: true})); })()"); await sleep(300);
+    check('câu tự luận có ô điểm, ô đáp số từng ý và nhãn 🤖 chờ xác nhận', (await ev("document.querySelectorAll('.bk-row [data-f=pa]').length")) === 2 && (await ev("document.querySelector('.bk-row [data-f=pts]').value")) === '2' && (await ev("document.querySelectorAll('.bk-row .pill.warn').length")) === 1);
+    await setv('.bk-row [data-f=pts]', '2,5');
+    await setv('.bk-row [data-f=pa][data-k="0"]', '5');
+    await click('[data-bk=part-add]'); await sleep(200);
+    await setv('.bk-row [data-f=pk][data-k="2"]', 'a'); await sleep(200);
+    const dupKept = await ev("document.querySelector('.bk-row [data-f=pk][data-k=\"2\"]').value");
+    await setv('.bk-row [data-f=pa][data-k="2"]', '1; 4'); await setv('.bk-row [data-f=pp][data-k="2"]', '0,5');
+    check('sửa đáp số bỏ nhãn 🤖; không cho hai ý trùng nhãn', (await ev("document.querySelectorAll('.bk-row .pill.warn').length")) === 0 && dupKept === 'c', 'nhãn ý mới: ' + dupKept);
+    await click('[data-bk=save]');
+    let tl = {};
+    for (let i = 0; i < 40; i++) { await sleep(250); tl = (await api('get', '/api/bank')).questions.find(q => q.id === 'tl1') || {}; if (tl.pts === 2.5) break; }
+    check('lưu điểm câu và các ý tự luận lên máy chủ', tl.pts === 2.5 && !tl.aiAns && JSON.stringify(tl.parts) === JSON.stringify([{k: 'a', ans: '5'}, {k: 'b'}, {k: 'c', ans: '1; 4', pts: 0.5}]), JSON.stringify([tl.pts, tl.parts, tl.aiAns]));
+    await api('post', '/api/bank/sync', {delete: ['tl1']});
+
     // 3-qk. nhập nhanh đáp án theo SỐ CÂU in trong đề (vd. đề có Câu 61–92 thì gõ 61…, không phải 1…)
     const qkb = {subject: 'Toán', grade: '9', topic: 'Nhập nhanh', src: 'qk.pdf', lv: 2, sol: ''};
     await api('post', '/api/bank/sync', {upsert: [{...qkb, id: 'qk1', t: 'tf', q: 'tf 61', sts: ['a', 'b', 'c', 'd'], num: 61}, {...qkb, id: 'qk2', t: 'tf', q: 'tf 62', sts: ['a', 'b', 'c', 'd'], num: 62}, {...qkb, id: 'qk3', t: 'tf', q: 'tf 70', sts: ['a', 'b', 'c', 'd'], num: 70},
@@ -546,6 +567,94 @@ process.on('exit', cleanup);
     await waitFor("document.querySelector('[data-disc=noisy]') && !document.querySelector('[data-disc=noisy]').__old && document.querySelector('[data-disc=noisy]').value === '2'", 10, 'số lần vi phạm được lưu');
     check('điểm danh: 3 cột Mất trật tự · Dùng điện thoại · Ăn quà vặt, nhập số lần được lưu', /mất trật tự/i.test(heads) && /dùng điện thoại/i.test(heads) && /ăn quà vặt/i.test(heads), heads);
     check('tick chuyên đề luyện tập: danh sách không bị vẽ lại, bộ đếm và “chọn tất cả” cập nhật', tk.same && tk.a1 === tk.a0 + 1 && tk.n1 === tk.a1 && tk.all1 === (tk.a1 === tk.tot) && tk.a2 === 0 && tk.n2 === 0 && tk.a3 === tk.tot && tk.n3 === tk.tot, JSON.stringify(tk));
+    // 7. câu tự luận: chụp ảnh bài làm + đáp số từng ý → giáo viên chấm theo điểm → học sinh xem lại
+    await ev('document.querySelectorAll(".lb-overlay").forEach(e=>e.remove())');
+    const esCls = (await api('get', '/api/classes')).classes[0].id;
+    const esQ = {t: 'essay', lv: 3, q: 'Bài 1 (2 điểm). a) Tính 1 + 2. b) Chứng minh kết quả lớn hơn 0.', sol: '', pts: 2, parts: [{k: 'a', ans: '3', pts: 1}, {k: 'b', ans: '', pts: 1}]};
+    const assignEs = (title, q) => api('post', '/api/assignments', {class_id: esCls, title, max_attempts: 1, show_result: true, exam: {variations: [{code: 'TL1', questions: [q]}]}});
+    await assignEs('Đề tự luận ảnh', esQ);
+    await assignEs('Đề tự luận dạng ảnh đề', {t: 'essay', photo: true, q: 'Câu tự luận trong đề ảnh'});
+    const loginAs = async (u, pw, page) => {
+      await api('post', '/api/logout'); await nav('login.html');
+      await waitFor("!document.getElementById('login').hidden", 8);
+      await setv('#lu', u); await setv('#lp', pw); await ev("document.getElementById('login').requestSubmit()");
+      await waitFor(`location.pathname.endsWith('${page}')`, 10); await sleep(500); await ev('window.confirm=()=>true;window.alert=()=>{};');
+    };
+    const setFile = async (sel, file) => {
+      const doc = (await send('DOM.getDocument', {depth: 0})).result.root.nodeId;
+      const nodeId = (await send('DOM.querySelector', {nodeId: doc, selector: sel})).result.nodeId;
+      if (!nodeId) throw new Error('không thấy ' + sel);
+      await send('DOM.setFileInputFiles', {nodeId, files: [file]});
+    };
+    const openCard = async title => {
+      await waitFor(`[...document.querySelectorAll('[data-a]')].some(c=>c.innerText.includes(${JSON.stringify(title)}) && c.querySelector('[data-go]'))`, 10, 'bài ' + title);
+      await ev(`[...document.querySelectorAll('[data-a]')].find(c=>c.innerText.includes(${JSON.stringify(title)})).querySelector('[data-go]').click()`);
+    };
+    await loginAs(creds[0][1], STUDENT_PW, 'students.html');
+    const png = path.join(DATA, 'bai-lam.png');
+    fs.writeFileSync(png, Buffer.from((await ev("(()=>{const c=document.createElement('canvas');c.width=2400;c.height=1800;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,2400,1800);g.fillStyle='#123';g.font='120px sans-serif';g.fillText('Bai lam thu: 1 + 2 = 3',200,400);return c.toDataURL('image/png')})()")).split(',')[1], 'base64'));
+    await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
+    await openCard('Đề tự luận ảnh');
+    await waitFor("document.querySelector('.es-box input[type=file]')", 10, 'ô làm bài tự luận');
+    const esUi = await ev("({pts: document.querySelector('.es-pts').innerText, cam: !!document.querySelector('[data-es-cam][capture=environment][multiple]'), parts: document.querySelectorAll('[data-es=part]').length})");
+    check('câu tự luận: hiện “(2 điểm)”, nút chụp ảnh, một ô đáp số cho ý chấm tự động', esUi.pts === '(2 điểm)' && esUi.cam && esUi.parts === 1, JSON.stringify(esUi));
+    // mở máy ảnh làm trang bị ẩn: không bị tính là vi phạm giám sát
+    await ev("(()=>{document.querySelector('[data-es-cam]').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));return 1})()");
+    check('mở máy ảnh (trang bị ẩn) không bị ghi vi phạm giám sát', (await ev("document.getElementById('pvio').innerText")).trim() === 'Vi phạm: 0');
+    await setFile('.es-box [data-es-cam]', png);
+    await waitFor("document.querySelector('.es-box .es-img') && document.querySelector('.es-box .es-img').naturalWidth>0", 15, 'ảnh bài làm tải lên');
+    const dim = await ev("(()=>{const i=document.querySelector('.es-box .es-img');return Math.max(i.naturalWidth,i.naturalHeight)})()");
+    check('ảnh được nén còn cạnh dài 1600px trước khi tải lên', dim === 1600, 'cạnh dài ' + dim);
+    await click('.es-del'); await waitFor("!document.querySelector('.es-box .es-img')", 5, 'xóa ảnh');
+    await setFile('.es-box [data-es=file]:not([data-es-cam])', png);
+    await waitFor("document.querySelector('.es-box .es-img')", 15, 'tải lại ảnh');
+    await setv('[data-es=part]', '3'); await setv('[data-es=text]', 'Lời giải gõ tay');
+    check('câu tự luận được tính là đã làm và lưu tạm trên máy', (await ev("document.getElementById('tp2').innerText")) === '1/1' && (await ev("Object.keys(localStorage).some(k=>k.startsWith('exam_')&&/photos.*parts|parts.*photos/.test(localStorage.getItem(k)))")) === true);
+    const wide = await ev("(()=>{const q=document.getElementById('ql');return {sw:q.scrollWidth,cw:q.clientWidth,box:Math.round(document.querySelector('.es-box').getBoundingClientRect().right),vw:innerWidth}})()");
+    check('điện thoại 390px: ô làm bài tự luận không tràn ngang', wide.sw <= wide.cw + 1 && wide.box <= wide.vw, JSON.stringify(wide));
+    await ev("document.querySelector('.es-box').scrollIntoView()"); await sleep(300); await shot('e2e_essay_mobile');
+    await click('#sb');
+    await waitFor("document.querySelector('.res-big')", 10, 'kết quả bài tự luận');
+    const esRes = await ev("document.querySelector('.xm-res').innerText.replace(/\\s+/g,' ')");
+    check('kết quả hiện điểm theo thang và “Phần tự luận đang chờ giáo viên chấm”', /1 ?\/ 1 điểm/.test(esRes) && /Phần tự luận đang chờ giáo viên chấm/.test(esRes) && !/thời gian làm bài/.test(esRes), esRes.slice(0, 220));
+    await shot('e2e_essay_result');
+    await click('#cl');
+    // đề ảnh: nút tự luận mở khung làm bài mà không đóng màn hình thi
+    await openCard('Đề tự luận dạng ảnh đề');
+    await waitFor("document.querySelector('[data-essay]')", 10, 'phiếu trả lời đề ảnh');
+    await ev("document.querySelector('[data-essay]').click()");
+    await waitFor("document.querySelector('.es-ov .es-box')", 5, 'khung tự luận đề ảnh');
+    await setFile('.es-ov [data-es-cam]', png);
+    await waitFor("document.querySelector('.es-ov .es-img')", 15, 'ảnh trong khung đề ảnh');
+    await shot('e2e_essay_ph_mobile');
+    await click('#ph-esok');
+    check('đề ảnh: bấm Xong vẫn ở màn hình thi, phiếu đánh dấu đã làm', await ev("!!document.querySelector('.xm #sb') && !document.querySelector('.es-ov') && document.querySelector('.xs-phes').classList.contains('done')"));
+    await click('#sb'); await waitFor("document.querySelector('.res-big')", 10, 'nộp đề ảnh'); await click('#cl');
+    await send('Emulation.clearDeviceMetricsOverride');
+
+    await loginAs('admin', ADMIN_PW, 'manage.html');
+    await waitFor("document.getElementById('nc')", 20, 'trang quản lý tải xong');
+    await click('[data-tab=assign]');
+    await waitFor("(()=>{const r=[...document.querySelectorAll('tr[data-a]')].find(x=>x.innerText.includes('Đề tự luận ảnh'));if(r)return true;window.__rc=(window.__rc||0)+1;if(window.__rc%10===0)document.querySelector('[data-tab=assign]').click();return false})()", 20, 'bài tự luận trong danh sách');
+    await ev("[...document.querySelectorAll('tr[data-a]')].find(x=>x.innerText.includes('Đề tự luận ảnh')).querySelector('button[data-x=res]').click()");
+    await waitFor("document.querySelector('.lb-modal [data-sub]')", 8, 'bảng kết quả tự luận');
+    await click('.lb-modal [data-sub]');
+    await waitFor("document.querySelector('.lb-modal [data-g]')", 8, 'ô chấm điểm tự luận');
+    const tg = await ev("(()=>{const i=document.querySelector('.lb-modal [data-g]');return {max:i.max,val:i.value,img:!!document.querySelector('.lb-modal .es-img'),txt:document.querySelector('.lb-modal .es-ans').innerText}})()");
+    check('giáo viên thấy ảnh, lời giải gõ, đáp số ý a đúng; ô điểm 0–2 điền sẵn điểm máy chấm', tg.max === '2' && tg.val === '1' && tg.img && /Lời giải gõ tay/.test(tg.txt) && /3 ✓/.test(tg.txt) && /Đáp án: 3/.test(tg.txt), JSON.stringify(tg));
+    await click('.lb-modal .es-img'); await waitFor("document.querySelector('.lbp-zoom img')", 5, 'phóng to ảnh bài làm');
+    check('bấm ảnh bài làm để phóng to', true); await click('.lbp-zoom [data-z=x]');
+    await setv('.lb-modal [data-g]', '1'); await click('#gsave');
+    await waitFor("/Đã lưu — điểm mới 5\\/10/.test(document.body.innerText)", 8, 'lưu điểm chấm tay');
+    check('giáo viên chấm 1/2 điểm → điểm mới 5/10', true);
+
+    await loginAs(creds[0][1], STUDENT_PW, 'students.html');
+    await waitFor("[...document.querySelectorAll('[data-a]')].some(c=>c.innerText.includes('Đề tự luận ảnh'))", 10);
+    await ev("[...[...document.querySelectorAll('[data-a]')].find(c=>c.innerText.includes('Đề tự luận ảnh')).querySelectorAll('button')].find(b=>/Xem lại/.test(b.innerText)).click()");
+    await waitFor("document.querySelector('.lb-modal .es-img')", 10, 'xem lại bài tự luận');
+    const rvw = await ev("document.querySelector('.lb-modal').innerText.replace(/\\s+/g,' ')");
+    check('học sinh xem lại: thấy ảnh, điểm chấm 1/2 và không còn chờ chấm', /GV chấm 1\/2 điểm/.test(rvw) && /1\/2 điểm/.test(rvw) && !/chờ giáo viên chấm/.test(rvw), rvw.slice(0, 260));
+    await shot('e2e_essay_review');
   } catch (e) {
     check('LỖI KỊCH BẢN', false, e.message); await shot('e2e_error').catch(() => { });
   }

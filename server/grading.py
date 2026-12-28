@@ -51,6 +51,91 @@ def same_short(given, key) -> bool:
         return False
 
 
+# ---------- thang điểm của đề (pts) và câu tự luận có đáp số từng ý (parts) ----------
+def valid_pts(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 100
+
+
+def weight(q: dict) -> float:
+    """Trọng số điểm của câu: pts của đề nếu hợp lệ, không thì 1 (đề cũ)."""
+    v = q.get("pts")
+    return v if valid_pts(v) else 1
+
+
+def is_weighted(questions: list) -> bool:
+    """Đề tính điểm thật (có thang điểm hoặc có ý tự luận chấm tự động) → giao diện hiện điểm chứ không phải số câu đúng."""
+    return any(valid_pts(q.get("pts")) or any(p["ans"] for p in essay_parts(q)) for q in questions)
+
+
+def essay_parts(q: dict) -> list:
+    """Các ý của câu tự luận: [{"k", "ans" ("" = chấm tay), "pts"}]; ý thiếu pts chia đều phần điểm còn lại của câu (không ý nào ghi pts → điểm câu / số ý)."""
+    raw = q.get("parts")
+    if q.get("t") != "essay" or not isinstance(raw, list):
+        return []
+    raw = [p for p in raw if isinstance(p, dict)]
+    given = [p["pts"] if isinstance(p.get("pts"), (int, float)) and not isinstance(p.get("pts"), bool) and 0 <= p["pts"] <= 100 else None for p in raw]
+    missing = given.count(None)
+    rest = max(0, weight(q) - sum(x for x in given if x is not None)) / missing if missing else 0
+    out = []
+    for p, pts in zip(raw, given):
+        pts = rest if pts is None else pts
+        out.append({"k": str(p.get("k") or ""), "ans": str(p.get("ans") or "").strip(), "pts": pts})
+    return out
+
+
+def same_values(given, key) -> bool:
+    """So đáp số của một ý: nhiều giá trị ngăn bằng ";" không kể thứ tự, mỗi giá trị so bằng same_short."""
+    if not isinstance(given, str):
+        return False
+    got = [x for x in given.split(";") if x.strip()]
+    want = [x for x in str(key).split(";") if x.strip()]
+    if not want or len(got) != len(want):
+        return False
+    for k in want:
+        hit = next((i for i, g in enumerate(got) if same_short(g, k)), None)
+        if hit is None:
+            return False
+        got.pop(hit)
+    return True
+
+
+def grade_essay_auto(q: dict, given):
+    """Chấm các ý có đáp số; None nếu câu không có ý nào chấm tự động."""
+    parts = essay_parts(q)
+    auto = [p for p in parts if p["ans"]]
+    if not auto:
+        return None
+    mine = given.get("parts") if isinstance(given, dict) else None
+    mine = mine if isinstance(mine, dict) else {}
+    w = weight(q)
+    right = {p["k"]: same_values(mine.get(p["k"]), p["ans"]) for p in auto}
+    got = sum(p["pts"] for p in auto if right[p["k"]])
+    return {"pts": round(min(got, w), 4), "max": round(min(sum(p["pts"] for p in auto), w), 4), "all": len(auto) == len(parts), "parts": right}
+
+
+def totals(details: list, manual: dict | None = None):
+    """(điểm, điểm tối đa) của một bài từ chi tiết từng câu và điểm chấm tay {số câu: phân số 0..1}.
+    Dùng chung cho lúc nộp bài và lúc chấm lại. Phần tự luận chưa được chấm chưa tính vào điểm tối đa."""
+    manual = manual or {}
+    total, mx, weighted = 0.0, 0.0, False
+    for i, d in enumerate(details):
+        w = d["w"] if valid_pts(d.get("w")) else 1
+        auto = d.get("auto")
+        weighted = weighted or "w" in d or bool(auto)
+        if d.get("score") is not None:
+            total += d["score"] * w
+            mx += w
+        elif i in manual:
+            total += manual[i] * w
+            mx += w
+        elif auto:
+            total += auto["pts"]
+            mx += w if auto["all"] else auto["max"]
+    nd = 4 if weighted else 2   # đề cũ giữ cách làm tròn cũ
+    mx = round(mx, 4)
+    return round(total, nd), int(mx) if mx == int(mx) else mx
+
+
 def grade_question(q: dict, given):
     """Trả về điểm của một câu trong [0, 1]; None nếu câu không chấm tự động."""
     if not has_key(q):
@@ -67,18 +152,20 @@ def grade_question(q: dict, given):
 
 def grade(questions: list, answers: list, reveal: bool):
     """Chấm cả đề. Trả về (điểm, điểm tối đa, chi tiết từng câu)."""
-    total, mx, details = 0.0, 0, []
+    details = []
     for i, q in enumerate(questions):
         given = answers[i] if i < len(answers) else None
-        sc = grade_question(q, given)
-        d = {"i": i, "t": q.get("t"), "score": sc, "given": given}
-        if sc is not None:
-            total += sc
-            mx += 1
+        d = {"i": i, "t": q.get("t"), "score": grade_question(q, given), "given": given}
+        if valid_pts(q.get("pts")):
+            d["w"] = q["pts"]
+        auto = grade_essay_auto(q, given)
+        if auto:
+            d["auto"] = auto
         details.append(d)
+    total, mx = totals(details)
     if reveal:
         details = reveal_details(questions, details)
-    return round(total, 2), mx, details
+    return total, mx, details
 
 
 def practice_type(q: dict):
@@ -120,6 +207,9 @@ def reveal_details(questions: list, details: list, manual: dict | None = None) -
         d = dict(details[i]) if i < len(details) and isinstance(details[i], dict) else {"i": i, "t": q.get("t"), "score": None, "given": None}
         d["key"] = q.get("ans")
         d["sol"] = q.get("sol", "")
+        parts = essay_parts(q)
+        if parts:
+            d["parts_key"] = {p["k"]: p["ans"] for p in parts if p["ans"]}
         if q.get("solImg"):
             d["solImg"] = q["solImg"]
         if q.get("solBad"):
@@ -134,7 +224,7 @@ def hide_details(details: list, manual: dict | None = None) -> list:
     """Chi tiết từng câu khi chưa được xem đáp án: chỉ còn bài làm và đúng/sai."""
     out = []
     for i, d in enumerate(details):
-        d = {k: v for k, v in d.items() if k not in ("key", "sol", "solImg", "solBad")}
+        d = {k: v for k, v in d.items() if k not in ("key", "sol", "solImg", "solBad", "parts_key")}
         if manual and i in manual:
             d["manual"] = manual[i]
         out.append(d)
@@ -144,4 +234,10 @@ def hide_details(details: list, manual: dict | None = None) -> list:
 def sanitize_question(q: dict) -> dict:
     """Bản câu hỏi gửi cho học sinh: bỏ đáp án và lời giải."""
     keep = ("t", "lv", "q", "opts", "sts", "img", "photo")
-    return {k: q[k] for k in keep if k in q}
+    out = {k: q[k] for k in keep if k in q}
+    if valid_pts(q.get("pts")):
+        out["pts"] = q["pts"]
+    parts = essay_parts(q)
+    if parts:
+        out["parts"] = [{"k": p["k"], "auto": bool(p["ans"]), "pts": round(p["pts"], 4)} for p in parts]
+    return out

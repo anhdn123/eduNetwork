@@ -819,15 +819,295 @@ function parseBlock(raw, sec, ke, infer) {
 
 // câu thuộc một đề thi (examId) được giữ riêng theo từng đề, không bị coi là trùng với câu cùng nội dung ở chuyên đề/đề khác
 // Câu có số in trong đề (num) thì trùng chỉ khi cùng file + cùng số câu + cùng nội dung: một đề hay lặp lại cùng lời dẫn với công thức/hình khác nhau (chữ đọc ra giống hệt).
-const bankBase = q => (q.examId ? q.examId + '|' : '') + q.t + '|' + q.q + '|' + (q.opts || []).join('|') + '|' + (q.sts || []).join('|');
+const bankBase = q => (q.examId ? q.examId + '|' : '') + q.t + '|' + q.q + '|' + (q.opts || []).join('|') + '|' + (q.sts || []).join('|') + (q.sig ? '|' + q.sig : '');
 const bankKey = q => bankBase(q) + (q.num != null && q.src ? '|' + q.src + '#' + q.num : '');
 const bankKeyLegacy = q => bankBase(q) + '|@' + (q.src || '');   // câu import từ bản cũ chưa lưu số câu: chỉ khớp với câu cùng file
 
+/* ---- Đề TỰ LUẬN và đề TRẮC NGHIỆM + TỰ LUẬN (THCS): mỗi “Bài N” là một câu tự luận, cắt ảnh cả bài và ảnh lời giải ----
+   Đọc theo DÒNG (chỉ số dòng trùng với ext.lines để cắt ảnh). File có thể gồm nhiều đề, mỗi đề có phần hướng dẫn giải đi sau (hoặc ở cuối file). */
+let PARSE_TYPE = 'auto';   // “Loại đề” trong hộp thoại import: auto · new (cấu trúc Phần I/II/III) · essay (tự luận) · mixed (trắc nghiệm + tự luận)
+const EMARK_RE = /^[ \t]*(Bài|BÀI|Câu|CÂU)[ \t]*(\d{1,2}|[IVX]{1,4})(?=[ \t]*[.:),(]|[ \t]*$)/;
+const EEND_RE = /^[\s\-–—―_.*=~]*H[ẾÉế][Tt][\s\-–—―_.!*=~]*$/i;
+const ESOL_RE = /^[ \t]*(?:Lời[ \t]*giải(?:[ \t]*chi[ \t]*tiết)?|Cách[ \t]*giải|Hướng[ \t]*dẫn[ \t]*giải)[ \t]*[:.]?[ \t]*$/i;
+const EPTS_RE = /\([ \t]*(\d{1,2}(?:[ \t]*[.,][ \t]*\d{1,3})?)[ \t]*(?:điểm|đ)[ \t]*\)/i;
+const ptsNum = s => { const n = parseFloat(String(s).replace(/\s/g, '').replace(',', '.')); return n > 0 && n <= 100 ? n : null; };
+const ptsOf = s => { const m = EPTS_RE.exec(s); return m ? ptsNum(m[1]) : null; };
+const romanNum = s => /^\d+$/.test(s) ? +s : [...s].reduce((n, c, i, a) => { const v = {I: 1, V: 5, X: 10}[c]; return n + ((({I: 1, V: 5, X: 10}[a[i + 1]] || 0) > v) ? -v : v); }, 0);
+// tiêu đề phần “I. TRẮC NGHIỆM (3 điểm)”, “II. Tự luận”, “B. PHẦN TỰ LUẬN”, “Phần 2. Câu trắc nghiệm đúng sai” (bỏ hết dấu cách vì OCR / PDF hay tách chữ)
+function essaySecOf(line) {
+  const u = line.replace(/\s+/g, '').toUpperCase(), m = /^(PHẦN[IVXH1-4A-D]{0,3}[.:)\-]?|[IVXH1-4A-D]{1,3}[.:)\-])?(PHẦN)?(?:CÂU(?:HỎI)?|BÀITẬP)?(TR[ẮÁAĂ]CNGHIỆM|TỰLUẬN)/.exec(u);
+  if (!m || line.length > 160) return null;
+  const tl = m[3] === 'TỰLUẬN';
+  return {type: tl ? 'tl' : 'tn', sub: tl ? '' : /ĐÚNG.{0,3}SAI/.test(u) ? 'tf' : /TRẢLỜINGẮN/.test(u) ? 'short' : '', pts: ptsOf(line)};
+}
+function essaySolHead(line) {   // “ĐÁP ÁN VÀ LỜI GIẢI THAM KHẢO”, “Đề số 03 HƯỚNG DẪN GIẢI CHI TIẾT”, “HƯỚNG DẪN CHẤM”, “GỢI Ý GIẢI …” (dòng tiêu đề, chữ in hoa)
+  const t = line.trim(), m = /(HƯỚNG\s*DẪN\s*(?:GIẢI|CHẤM)|ĐÁP\s*ÁN|LỜI\s*GIẢI\s*(?:CHI\s*TIẾT|THAM\s*KHẢO)|GỢI\s*Ý\s*(?:GIẢI|ĐÁP\s*ÁN|LỜI\s*GIẢI))/.exec(t);
+  return !!m && t.length < 130 && (m.index === 0 || /^\s*(?:ĐỀ|Đề)\s/.test(t)) && !/^ĐÁP\s*ÁN\s*[:.]?\s*[A-D]\b/.test(t);
+}
+const EHEAD_RE = /^[ \t]*(?:ĐỀ|Đề)[ \t]*(?:THI[ \t]*|thi[ \t]*)?(?:(?:SỐ|Số|số)[ \t]*)?(\d{1,3})(?=[ \t]*$|[ \t]+[A-ZĐ])/;
+// Tự động: đề tự luận / trộn khi có tiêu đề “TỰ LUẬN” của đề kiểm tra hoặc nhiều “Bài N (x điểm)”; đề cấu trúc mới (Phần I/II/III) không có các dấu hiệu này
+function looksEssayExam(text) {
+  const L = text.split('\n');
+  let tl = 0, tlPts = 0, ptsMarks = 0;
+  L.forEach((l, i) => {
+    const s = essaySecOf(l); if (s && s.type === 'tl') { tl++; if (s.pts) tlPts++; }
+    if (EMARK_RE.test(l) && EPTS_RE.test(l + ' ' + (L[i + 1] || '').slice(0, 20)) && !/(?:^|\s)A\s*[.)]/.test(L[i + 1] || '')) ptsMarks++;
+  });
+  if (L.some(l => /^\s*PH[ẦA]N\s+(?:III|3)\b.*trả\s*lời\s*ngắn/i.test(l)) && !tl) return false;
+  return tlPts > 0 || ptsMarks >= 3 || (tl > 0 && /Thời\s*gian(\s*làm\s*bài)?\s*[:.]?\s*\d+|\n[\s\-–—_.]*H[ẾÉ]T[\s\-–—_.]*\n/i.test(text));
+}
+// Nhãn các ý của một bài: “1) a) b) 2) a)” → 1a,1b,2a; “4.1. … 4.2. a) b)” → 4.1,4.2a,4.2b; “5A. 5B.” → 5A,5B. strict: chữ cái phải theo đúng thứ tự (dùng cho phần đề)
+function essayLabels(rows, num, strict) {
+  const out = []; let grp = '', next = 0, dn = 1;
+  rows.forEach(({i, s}) => {
+    const hits = [];
+    let m = /^\s*(\d{1,2})\s*\.\s*(\d{1,2})(?!\d)\s*[.)]?(?=\s|$)/.exec(s);
+    if (m && +m[1] === num) hits.push({at: m.index, g: m[1] + '.' + m[2]});
+    else if ((m = /^\s*(\d{1,2})\s*([A-D])\s*[.)](?=\s|$)/.exec(s)) && +m[1] === num) hits.push({at: m.index, g: m[1] + m[2]});
+    else if ((m = /^\s*([1-9])\s*(?:\)|\.(?=\s+\p{Lu}))/u.exec(s))) hits.push({at: m.index, g: m[1], n: +m[1]});
+    for (const x of s.matchAll(/(^|[\s:;.\d)])([a-hđ])\s*(\)|\/(?=\s))/g)) {
+      if (/(?:câu|ý|phần)\s*$/i.test(s.slice(0, x.index + x[1].length))) continue;
+      hits.push({at: x.index + x[1].length, l: x[2]});
+    }
+    hits.sort((a, b) => a.at - b.at).forEach(h => {
+      if (h.g !== undefined) {
+        if (strict && h.n !== undefined && h.n !== dn) return;
+        if (h.n !== undefined) dn = h.n + 1;
+        grp = h.g; next = 0; out.push({k: grp, grp: true, i, at: h.at});
+      } else {
+        if (strict) { const seq = 'abcdefgh', p = h.l === 'đ' ? next : seq.indexOf(h.l); if (h.l === 'đ' ? next !== 4 : p !== next && !(h.l === 'e' && next === 5)) return; next++; }
+        out.push({k: grp + h.l, parent: grp, i, at: h.at});
+      }
+    });
+  });
+  return out;
+}
+function essayParts(rows, num) {
+  const lb = essayLabels(rows, num, true);
+  lb.forEach((x, n) => { x.next = lb[n + 1]; });
+  const parts = lb.filter(x => !(x.grp && lb.some(y => y.parent === x.k)));
+  const lone = parts.filter(x => !x.grp).length === 1 && parts.length === 1;   // một chữ “a)” lẻ loi không phải ý
+  return lone ? [] : parts.slice(0, 30);
+}
+// Một đáp số (chuỗi “-2; 7”) từ câu kết “Vậy …”; không chắc thì trả về ''
+function essayValue(sentence) {
+  let s = sentence.replace(/[−–]/g, '-').replace(/\s+/g, ' ').replace(/^.*?(?:Vậy|vậy)\s*[,:]?\s*/, '').trim();
+  s = s.replace(/\s*[,;(]?\s*(?:tức\s+là|hay\s+là)\s.*$/i, '').replace(/\s+(?:tại|khi|với)\s+[a-zA-Z]\s*=.*$/, '').replace(/\s*\((?:thỏa\s*mãn[^)]*|phút|giờ|đồng|triệu\s*đồng|[kcdm]?m[²³23]?)\)/gi, '').replace(/[\s.]+$/, '');
+  s = s.replace(/(\d), (?=\d)/g, '$1,').replace(/- ?\{ ?/g, '{-').replace(/- (?=\d)/g, '-').replace(/\.(?=\d{3}(?!\d))/g, '');
+  if (!s || /[√π±^/≤≥<>≈]|\.\.\./.test(s)) return '';
+  const N = '-?\\d+(?:,\\d+)?';
+  let m = new RegExp('^([a-zA-Z])\\s*∈\\s*\\{\\s*(' + N + '(?:\\s*;\\s*' + N + ')*)\\s*\\}$').exec(s) || new RegExp('^(?:S|tập nghiệm[^={]*(?:là)?)\\s*=?\\s*\\{\\s*()(' + N + '(?:\\s*;\\s*' + N + ')*)\\s*\\}$', 'i').exec(s);
+  if (m) return m[2].split(';').map(x => x.trim()).join('; ').replace(/^(.)/, '$1');
+  const eq = s.split(/\s*(?:;|,(?=\s)|\bhoặc\b|\bhay\b|\bvà\b)\s*/).map(x => new RegExp('^([a-zA-Z])\\s*=\\s*(' + N + ')$').exec(x));
+  if (eq.every(Boolean) && eq.every(x => x[1] === eq[0][1])) return eq.map(x => x[2]).join('; ');
+  m = new RegExp('^[^=∈{}]*?(?:^|\\s)(?:là|bằng|dài|mất|cao|được|chiếm|có)\\s+(' + N + ')(?![\\d,])\\s*[%°]?(?:\\s?[\\p{L}²³]{1,7}[23]?(?:\\s[\\p{L}]{1,7}){0,4})?$', 'u').exec(s);
+  return m && !new RegExp('\\d(?=[^\\d,])\\D+' + N + '\\s*[%°]?(?:\\s[\\p{L}²³]+)*$', 'u').test(s.replace(/(?:năm|lớp|tháng|ngày|Bài|câu)\s*\d+/gi, '')) ? m[1] : '';
+}
+function essayAnswer(rows) {   // rows: các dòng lời giải của một ý (đã xếp mảnh chữ theo vị trí trên trang)
+  let at = -1; rows.forEach((r, k) => { if (/(?:^|\s)Vậy(?=\s|,|:)/.test(r.s)) at = k; });
+  if (at < 0) return '';
+  let s = rows[at].s, end = at;
+  while (end - at < 2 && end + 1 < rows.length && !/[.!]\s*$/.test(s)) s += ' ' + rows[++end].s;
+  if (rows.slice(end + 1).some(r => /[=≈]/.test(r.s) || /(?:^|\s)(?:Ta có|Do đó|Suy ra)(?=\s)/.test(r.s))) return '';   // còn tính tiếp sau câu “Vậy” → ý hỏi nhiều điều
+  if (rows.slice(at, end + 1).some(r => r.stack)) return '';   // phân số / căn / số mũ nằm ở dòng kề bên → chữ đọc không đủ
+  return essayValue(s);
+}
+// Câu trắc nghiệm có phương án xếp không theo thứ tự (hai cột: A C / B D) hoặc OCR đọc “C.” thành “C,”: lấy theo chữ cái
+function looseOptions(block) {
+  const flat = block.replace(/\s+/g, ' ').trim(), at = [];
+  for (const c of 'ABCD') { const m = new RegExp('(?:^|[\\s;])' + c + '\\s*[.,)](?=\\s|$|[^\\s\\d])').exec(flat); if (m) at.push({c, i: m.index, e: m.index + m[0].length}); }
+  if (at.length < 3 || !at.some(x => x.c === 'A') || !at.some(x => x.c === 'B')) return null;
+  at.sort((a, b) => a.i - b.i);
+  const opts = ['…', '…', '…', '…'];
+  at.forEach((x, k) => { opts['ABCD'.indexOf(x.c)] = flat.slice(x.e, k + 1 < at.length ? at[k + 1].i : undefined).trim() || '…'; });
+  return {stem: flat.slice(0, at[0].i).replace(/^[\s.:]+/, ''), opts, warn: at.length < 4};
+}
+// Đề dàn 2 cột trên một trang (thường khổ ngang): coi mỗi cột là một “trang ảo” để ảnh cắt không lẫn cột bên cạnh
+function columnView(ext) {
+  if (ext.cols !== undefined) return ext.cols;
+  const two = {};
+  Object.keys(ext.pages).forEach(p => {
+    const pg = ext.pages[p], mid = (pg.l + pg.r) / 2, ls = ext.lines.filter(l => l && l.p === +p && !l.skip && l.text.trim().length > 3);
+    const cross = ls.filter(l => l.l < mid - 15 && l.r > mid + 15).length, left = ls.filter(l => l.r <= mid + 15).length, right = ls.filter(l => l.l >= mid - 15).length;
+    if (pg.r - pg.l > 620 && left >= 12 && right >= 12 && cross <= ls.length * 0.03) two[p] = mid;
+  });
+  if (!Object.keys(two).length) return (ext.cols = null);
+  const pages = {};
+  Object.entries(ext.pages).forEach(([p, pg]) => {
+    if (two[p]) { pages[2 * p] = {...pg, r: two[p] - 8, real: +p}; pages[2 * p + 1] = {...pg, l: two[p] + 2, real: +p}; }
+    else pages[2 * p] = {...pg, real: +p};
+  });
+  const lines = ext.lines.map(l => l && {...l, p: 2 * l.p + (two[l.p] && (l.l + l.r) / 2 > two[l.p] ? 1 : 0)});
+  return (ext.cols = {lines, pages});
+}
+// sau khi cắt ảnh: bài tự luận không có ảnh thì giữ nguyên chữ của bài thay cho dòng tiêu đề
+const essayDone = qs => qs.forEach(q => { delete q._ex; if (q._full) { if (!q.img) q.q = q._full; delete q._full; } });
+function parseEssayExams(text, src, hasLines, objs, forceEssay) {
+  const L = text.split('\n').map(l => l.split(MATHMARK).join(''));
+  const raw = text.split('\n');
+  // dòng với các mảnh chữ xếp lại từ trái sang phải (công thức MathType lưu mảnh chữ không đúng thứ tự)
+  const sorted = i => {
+    const o = objs && objs[i];
+    if (!o || !o.it || !o.it.length) return L[i] || '';
+    let out = '', end = null;
+    [...o.it].sort((a, b) => a.x - b.x).forEach(c => { const t = fixPdfChars(c.s).split(MATHMARK).join(''); if (end != null && c.x - end > 1.5 && !/\s$/.test(out) && !/^\s/.test(t)) out += ' '; out += t; end = c.x + c.w; });
+    return out.replace(/\s+/g, ' ');
+  };
+  const stacked = i => !!(objs && objs[i]) && [i - 2, i - 1, i + 1, i + 2].some(k => { const a = objs[i], b = objs[k]; return b && b.p === a.p && !b.skip && L[k].replace(/\s/g, '').length > 0 && L[k].replace(/\s/g, '').length <= 4 && Math.abs(b.top - a.top) < 16; });
+
+  // 1) Chia file thành các khối: đề và hướng dẫn giải
+  const chunks = []; let C = null, closed = false, pre = 0;
+  const open = (i, kind) => { C = {start: i, kind: kind || 'exam', marks: [], secs: [], no: null}; chunks.push(C); closed = false; return C; };
+  L.forEach((l, i) => {
+    if (EEND_RE.test(l)) { if (C) { C.cuts = C.cuts || []; C.cuts.push(i); closed = true; pre = i + 1; } return; }
+    const hd = EHEAD_RE.exec(l), sol = essaySolHead(l) || (objs == null && /^ĐÁP ÁN$/.test(l.trim()));
+    if (hd || sol) {
+      if (!C || closed || C.marks.length) open(i);
+      if (hd) C.no = +hd[1];
+      if (sol) C.kind = 'sol';
+      return;
+    }
+    const sec = essaySecOf(l);
+    if (sec) {
+      if (!C || closed || (sec.type === 'tn' && !sec.sub && C.secs.some(s => s.type === 'tl') && C.marks.length)) open(i);
+      C.secs.push({i, ...sec, head: l});
+      return;
+    }
+    const m = EMARK_RE.exec(l); if (!m) return;
+    const word = m[1].toLowerCase(), num = romanNum(m[2]);
+    if (!C || closed) open(i);
+    else if (num === 1 && C.marks.some(x => x.word === word) && !C.secs.some(s => s.i > C.marks[C.marks.length - 1].i)) open(i);
+    C.marks.push({i, word, num, label: m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2]});
+  });
+  chunks.forEach((c, k) => {
+    c.end = k + 1 < chunks.length ? chunks[k + 1].start : L.length;
+    c.marks.forEach((mk, j) => {
+      const cut = [j + 1 < c.marks.length ? c.marks[j + 1].i : c.end, ...c.secs.map(s => s.i), ...(c.cuts || [])].filter(x => x > mk.i);
+      mk.end = Math.min(...cut);
+      mk.sec = null; c.secs.forEach(s => { if (s.i < mk.i) mk.sec = s; });
+      mk.solAt = -1; for (let x = mk.i + 1; x < mk.end; x++) if (ESOL_RE.test(L[x])) { mk.solAt = x; break; }
+    });
+  });
+  // 2) Ghép hướng dẫn giải với đề: khối có nhiều dòng “Lời giải” đứng sau một đề cùng số câu cũng là hướng dẫn giải
+  const full = chunks.filter(c => c.marks.length);
+  full.forEach((c, k) => { const p = full[k - 1]; if (c.kind === 'exam' && p && p.kind === 'exam' && c.marks.filter(m => m.solAt >= 0).length >= c.marks.length * 0.6 && Math.abs(c.marks.length - p.marks.length) <= 1) c.kind = 'sol'; });
+  let exams = full.filter(c => c.kind === 'exam');
+  // mục “cấu trúc đề thi” liệt kê Bài 1…n (mô tả, không phải đề)
+  const desc = c => /cấu\s*trúc\s*đề/i.test(L.slice(Math.max(0, c.start - 60), c.marks[0].i).join('\n')) && !/\n\s*ĐỀ\s+(?:THAM|KIỂM|THI)/i.test(L.slice(c.start, c.marks[0].i + 1).join('\n'));
+  if (exams.length > 1) { const keep = exams.filter((c, k) => !(k === 0 && desc(c))); exams = keep.length ? keep : exams; }
+  if (!exams.length) return null;
+  const sols = full.filter(c => c.kind === 'sol');
+  for (let k = 0; k < sols.length;) {   // nhóm các khối lời giải liền nhau
+    let e = k; while (e + 1 < sols.length && full.indexOf(sols[e + 1]) === full.indexOf(sols[e]) + 1) e++;
+    const before = exams.filter(x => !x.sol && x.start < sols[k].start), n = e - k + 1;
+    before.slice(-n).forEach((x, j) => { x.sol = sols[k + j]; });
+    k = e + 1;
+  }
+  // 3) Đọc từng câu của từng đề
+  const out = [], segs = [];
+  exams.forEach((ex, xi) => {
+    segs.push({start: ex.start, label: ex.no && ex.no < 100 ? ex.no : null, code: ex.no && ex.no >= 100 ? String(ex.no) : null});
+    const S0 = ex.sol, list = [], nums = new Set();
+    const keyText = S0 ? raw.slice(S0.start, S0.end).join('\n') : '', table = new Map();
+    if (keyText) parseKey(keyText).forEach(e => { if (e.tbl && e.a) table.set(e.tbl + ':' + e.n, e.a); });
+    const sameN = S0 && S0.marks.length === ex.marks.length, used = new Set();
+    const solOf = (mk, idx) => {
+      if (!S0) return null;
+      if (sameN) return S0.marks[idx];
+      const fits = x => !used.has(x) && x.num === mk.num && (!x.sec || !mk.sec || x.sec.type === mk.sec.type);
+      const hit = S0.marks.find(x => fits(x) && x.word === mk.word) || S0.marks.find(fits);
+      if (hit) used.add(hit);
+      return hit || null;
+    };
+    ex.marks.forEach((mk, idx) => {
+      const sm = solOf(mk, idx), stemEnd = mk.solAt >= 0 ? mk.solAt : mk.end;
+      const sr = sm ? [sm.solAt >= 0 ? sm.solAt : sm.i, sm.end] : mk.solAt >= 0 ? [mk.solAt, mk.end] : null;
+      const solRaw = sr ? raw.slice(sr[0], sr[1]).join('\n') : '';
+      const solTxt = solRaw.split(MATHMARK).join('').replace(EMARK_RE, '').replace(/^[\s.:]+/, '');
+      const solSay = cleanSol(solTxt), solBad = solRaw.split(MATHMARK).length > 3;
+      const stem = raw.slice(mk.i, stemEnd).join('\n'), plain = L.slice(mk.i, stemEnd).join('\n');
+      const where = {_rs: [[mk.i, stemEnd]], ...(sr && solSay ? {_ss: [sr]} : {})};
+      const tn = !forceEssay && mk.word === 'câu' && (!mk.sec || mk.sec.type !== 'tl');   // “Bài N” luôn là tự luận
+      let q = null;
+      if (tn) {
+        const n = mk.num, ta = sm ? extractAns(solTxt) || table.get('mcq:' + n) || table.get('tf:' + n) : null;
+        const p = parseBlock(stem.split(MATHMARK).join('').replace(EMARK_RE, mk.label + '.'), mk.sec && mk.sec.sub === 'tf' ? 'tf' : '', ta ? {a: ta} : null, '')[0];
+        let mc = p && (p.t === 'mcq' || isTfg(p) || (mk.sec && mk.sec.sub === 'short' && p.t === 'short')) ? p : null;
+        if (!mc && mk.sec && mk.sec.type === 'tn') {
+          const o = looseOptions(plain.replace(EMARK_RE, ''));
+          if (o) mc = {t: 'mcq', q: esc(o.stem), opts: o.opts, ans: ta && ta.l ? 'ABCD'.indexOf(ta.l) : null, ...(o.warn ? {warn: true} : {})};
+        }
+        if (mc) {
+          q = {...mc, sol: esc(solSay)};
+          if (stem.includes(MATHMARK)) q.warn = true;
+          if (solBad) q.solBad = true;
+        }
+      }
+      if (!q) {   // tự luận
+        const head = L[mk.i] + (L[mk.i].replace(EMARK_RE, '').replace(/[\s.:]/g, '') ? '' : ' ' + (L[mk.i + 1] || '').slice(0, 25));
+        const pm = EPTS_RE.exec(head), title = mk.label + (pm ? ` (${pm[1].replace(/\s/g, '')} điểm)` : '') + '.';
+        let h = 0; for (const ch of plain.replace(/\s+/g, '')) h = (h * 31 + ch.charCodeAt(0)) | 0;
+        q = {t: 'essay', lv: 3, q: esc(title), sol: solBad ? '' : esc(solSay), sig: (h >>> 0).toString(36), _full: esc(plain.trim()).replace(/\n/g, '<br>')};
+        if (solBad) q.solBad = true;
+        const pts = pm && ptsNum(pm[1]); if (pts) q.pts = pts;
+        const rows = [], solRows = [];
+        for (let x = mk.i; x < stemEnd; x++) rows.push({i: x, s: x === mk.i ? L[x].replace(EMARK_RE, ' ').replace(EPTS_RE, ' ').replace(/^[\s.:]+/, '') : L[x]});
+        const partRows = essayParts(rows, mk.num);
+        if (sr) for (let x = sr[0]; x < sr[1]; x++) solRows.push({i: x, s: sorted(x).replace(EMARK_RE, ' ').replace(EPTS_RE, ' ').replace(/^[\s.:]+/, ''), stack: stacked(x)});
+        const found = essayLabels(solRows, mk.num, false);
+        const textOf = (rs, a, b) => rs.filter(r => r.i >= a.i && (!b || r.i <= b.i)).map(r => r.s.slice(r.i === a.i ? a.at : 0, b && r.i === b.i ? b.at : undefined)).join(' ');
+        const asks = t => !/chứng\s*minh|(?:^|\s)(?<!hình\s)vẽ\s|rút\s*gọn(?!.*(?:tính|tìm))|phân\s*tích|lập\s*bảng|hình\s*gì|vì\s*sao/i.test(t);
+        const valueAt = k => {   // đoạn lời giải của ý k: lấy lần xuất hiện cuối (các lần trước là đề in lại)
+          let j = -1; found.forEach((f, n) => { if (f.k === k) j = n; });
+          if (j < 0) return '';
+          const a = found[j], b = found[j + 1];
+          return essayAnswer(solRows.filter(r => r.i >= a.i && (!b || r.i < b.i || (r.i === b.i && b.at > 2))).map(r => ({...r, s: r.s.slice(r.i === a.i ? a.at : 0, b && r.i === b.i ? b.at : undefined)})));
+        };
+        if (partRows.length) q.parts = partRows.map(p => {
+          const ask = textOf(rows, p, p.next), v = sr && asks(ask) ? valueAt(p.k) : '';
+          return v && v.length <= 60 ? {k: p.k.slice(0, 12), ans: v} : {k: p.k.slice(0, 12)};
+        });
+        else if (sr && asks(plain) && /(?:^|\s)(?:Tính|Tìm|bao\s*nhiêu)/i.test(plain) && solRows.filter(r => /(?:^|\s)Vậy\s/.test(r.s)).length === 1) { const v = essayAnswer(solRows); if (v) q.parts = [{k: '', ans: v}]; }
+        if (q.parts && q.parts.some(p => p.ans)) q.aiAns = {c: 'low', n: 'Đáp số gợi ý từ lời giải — cần giáo viên kiểm tra'};
+      }
+      Object.assign(q, where, {_ex: true});
+      if (!hasLines) { delete q._rs; delete q._ss; if (q._full) { q.q = q._full; delete q._full; } }
+      let num = mk.num; while (nums.has((q.t === 'essay' ? 'e' : 'o') + num)) num++; nums.add((q.t === 'essay' ? 'e' : 'o') + num);
+      q.num = num;
+      list.push({q, mk});
+    });
+    essayPoints(list, L);
+    list.forEach(({q}) => { if (exams.length > 1) q._seg = xi; out.push({id: 'b' + Date.now().toString(36) + (BID++), src, ...q}); });
+  });
+  const stats = {total: out.length, noAns: out.filter(q => !hasAns(q)).length};
+  ORD.forEach(t => { stats[t] = out.filter(q => q.t === t).length; });
+  return {questions: out, stats, segs: segs.length > 1 ? segs : [], topics: [], essayExam: true};
+}
+// Thang điểm: câu trắc nghiệm = điểm phần / số câu của phần (hoặc “mỗi câu đúng ghi 0,5 điểm”); câu tự luận theo “(x điểm)”. Chỉ đặt pts khi CẢ đề xác định được.
+function essayPoints(list, L) {
+  const groups = new Map();
+  list.forEach(x => { if (x.q.t !== 'essay' || (x.mk.word === 'câu' && x.mk.sec && x.mk.sec.type === 'tn')) { const k = x.mk.sec; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); } });
+  groups.forEach((xs, sec) => {
+    xs.forEach(x => { if (!x.q.pts) { const p = ptsOf(L[x.mk.i]); if (p) x.q.pts = p; } });
+    const rest = xs.filter(x => !x.q.pts); if (!rest.length || !sec) return;
+    const intro = L.slice(sec.i, Math.max(sec.i + 1, xs[0].mk.i)).join(' ');
+    const each = /[Mm]ỗi\s[^.]{0,70}?(?:ghi|được|chấm)\s*(\d(?:[.,]\d+)?)\s*(?:điểm|đ(?![\p{L}]))/u.exec(intro);
+    if (each) { rest.forEach(x => { x.q.pts = ptsNum(each[1]); }); return; }
+    const total = sec.pts || ptsOf(intro), left = total ? total - xs.reduce((n, x) => n + (x.q.pts || 0), 0) : 0;
+    if (left > 0) rest.forEach(x => { x.q.pts = Math.round(left / rest.length * 10000) / 10000; });
+  });
+  if (!list.every(x => x.q.pts)) list.forEach(x => { delete x.q.pts; });
+}
+
 // File gồm NHIỀU ĐỀ, mỗi đề đi kèm đáp án / lời giải riêng ngay sau đề: “Đề số 1 … PHẦN ĐÁP ÁN … PHẦN LỜI GIẢI … Đề số 2 …”.
 // Tách theo các dòng “Đề số n” rồi đọc từng đề với đáp án riêng của nó (số câu quay lại 1 ở mỗi đề); vị trí dòng giữ nguyên toàn file để cắt ảnh đúng.
-function parseQuestionBank(raw, src, hasLines) {
+function parseQuestionBank(raw, src, hasLines, objs) {
   let text = String(raw || '').replace(/\r/g, '').replace(/ /g, ' ').replace(/[ \t]+/g, ' ');
   text = text.replace(/^[ \t]*[Ll¤✎✍]\s+(?=(?:Câu|Bài)\s*\d{1,3}\s*[:.)])/gm, '');
+  if (PARSE_TYPE === 'essay' || PARSE_TYPE === 'mixed' || (PARSE_TYPE === 'auto' && !PARSE_TOPICS && looksEssayExam(text.split(MATHMARK).join('')))) {
+    const r = parseEssayExams(text, src, hasLines, objs, PARSE_TYPE === 'essay');
+    if (r && r.questions.length) return r;
+  }
   const heads = [...text.matchAll(/^[ \t]*(?:ĐỀ|Đề)\s*(?:THI\s*|thi\s*)?(?:SỐ|số)\s*(\d{1,3})[ \t]*$/gm)];
   if (heads.length >= 2) {
     const chunks = heads.map((h, i) => ({start: h.index, end: i + 1 < heads.length ? heads[i + 1].index : text.length, no: +h[1]}));
@@ -1211,7 +1491,7 @@ async function extractPdfText(file, onProgress, ocr, pdfOverride) {
         const a = cur.text.length; cur.text += s; cur.prevEnd = x + w;
         cur.top = Math.max(cur.top, y + h * 0.95); cur.bot = Math.min(cur.bot, y - h * 0.3);
         cur.l = Math.min(cur.l, x); cur.r = Math.max(cur.r, x + w);
-        cur.items.push({x, w, a, b: cur.text.length, y});
+        cur.items.push({x, w, a, b: cur.text.length, y, s});
       }
       if (it.hasEOL) flush();
     }
@@ -1252,15 +1532,15 @@ async function extractPdfText(file, onProgress, ocr, pdfOverride) {
     const real = pl.filter(l => !l.skip), hdr = pl.filter(l => hf(l) && l.top > H / 2), ftr = pl.filter(l => hf(l) && l.bot <= H / 2);
     pages[p] = {h: H, l: real.length ? Math.min(...real.map(l => l.l)) : 0, r: real.length ? Math.max(...real.map(l => l.r)) : W,
       ct: hdr.length ? Math.min(...hdr.map(l => l.bot)) : H * 0.97, cb: ftr.length ? Math.max(...ftr.map(l => l.top)) : H * 0.03};
-    pl.forEach(l => lines.push({p: l.p, top: l.top, bot: l.bot, l: l.l, r: l.r, lab: l.lab, opt: l.skip ? undefined : l.opt, skip: l.skip, ov: overlay.has(l), raw: l.skip ? l.text : undefined, text: l.skip ? '' : l.text}));
+    pl.forEach(l => lines.push({p: l.p, top: l.top, bot: l.bot, l: l.l, r: l.r, lab: l.lab, opt: l.skip ? undefined : l.opt, skip: l.skip, ov: overlay.has(l), it: l.skip ? undefined : l.items, raw: l.skip ? l.text : undefined, text: l.skip ? '' : l.text}));
     lines.push(null);   // ngắt trang
   });
   return {text: lines.map(l => l ? l.text : '').join('\n'), lines, pages, pdf, ocrPages};
 }
 
 // Đổi khoảng dòng [a,b) thành các đoạn cắt theo trang (toạ độ PDF, y tính từ dưới lên)
-function regionSegs(rs, ext) {
-  const L = ext.lines, out = [];
+function regionSegs(rs, ext, strict) {   // strict (đề tự luận): mảnh chữ lạc của câu trước không được kéo đường cắt lên
+  const view = strict && columnView(ext) || ext, L = view.lines, out = [];
   rs.forEach(([a, b], ri) => {
     const has = i => L[i] && !L[i].skip && L[i].text.trim();   // dòng có chữ thật (bỏ dòng trống, đầu/chân trang)
     while (a < b && !has(a)) a++;
@@ -1276,6 +1556,7 @@ function regionSegs(rs, ext) {
         const o = L[k]; if (!o || o.p !== m.p) break;
         if (o.skip) continue;
         if (LAB_RE.test(o.text) || /^\s*[A-Da-d][.)]/.test(o.text)) break;
+        if (strict) { let above = false; for (let j = i - 1; j >= 0 && j >= i - 6; j--) { const b = L[j]; if (b && !b.skip && b.p === m.p && b.text.trim().length > 4 && b.bot > m.top + 3 && o.bot >= b.bot - 1) above = true; } if (above) continue; }
         if (o.top > top && o.top - m.top < 30) top = o.top;
       }
       return top;
@@ -1287,7 +1568,8 @@ function regionSegs(rs, ext) {
     // Vì vậy vùng cắt chỉ dựa vào VỊ TRÍ THẬT trên trang: từ dòng nhãn của câu này đến dòng nhãn của câu kế tiếp (ảnh vẽ lại đủ mọi thứ nằm giữa hai nhãn).
     const lastP = end && end.p >= first.p ? end.p : L[la].p;
     for (let p = first.p; p <= lastP; p++) {
-      const pg = ext.pages[p];
+      const pg = view.pages[p];
+      if (!pg) continue;
       const ft = p === first.p ? aTop(a) : 0, et = end && end.p === p ? aTop(e) : 0;
       const t = p === first.p ? ft + 2.5 : pg.ct;
       const bt = et ? et + 0.5 : pg.cb;
@@ -1299,6 +1581,7 @@ function regionSegs(rs, ext) {
       let lo = 1e9, hi = -1e9; for (let i = a; i <= la; i++) if (has(i) && L[i].p === p && L[i].top <= topLim && L[i].bot >= botLim) { lo = Math.min(lo, L[i].bot); hi = Math.max(hi, L[i].top); }
       if (lo < 1e9) { sg.minBot = lo; sg.maxTop = hi; }
       if (et) sg.bA = et;   // dòng mốc kết thúc đoạn (đầu câu kế tiếp) — cùng giá trị với tA của câu đó nên hai ảnh chung một đường cắt
+      if (view !== ext) { sg.pg = pg; sg.p = pg.real; }
       if (ri === 0 && p === first.p && first.lab) sg.mask = {x1: first.lab + 1, t: first.top, b: first.bot};
       out.push(sg);
     }
@@ -1381,12 +1664,12 @@ function trimBottom(c) {
 async function attachImages(ext, qs, onProg, kExt, kOff) {
   const SC = 2, jobs = [], parts = new Map();
   qs.forEach(q => {
-    if (q._rs && ext) { const sg = regionSegs(q._rs, ext); jobs.push({q, f: 'img', x: ext, segs: sg}); if (sg.length) q.page = sg[0].p; }
+    if (q._rs && ext) { const sg = regionSegs(q._rs, ext, q._ex); jobs.push({q, f: 'img', x: ext, segs: sg}); if (sg.length) q.page = sg[0].p; }
     if (q._ss) {
       const inK = kOff != null && q._ss[0][0] >= kOff, x = inK ? kExt : ext;   // file đáp án riêng là TXT → không có ảnh để cắt
-      if (x) { const sg = regionSegs(inK ? q._ss.map(([a, b]) => [a - kOff, b - kOff]) : q._ss, x); jobs.push({q, f: 'solImg', x, segs: sg}); if (sg.length) { q.solPage = sg[0].p; if (inK) q.solInKey = 1; } }
+      if (x) { const sg = regionSegs(inK ? q._ss.map(([a, b]) => [a - kOff, b - kOff]) : q._ss, x, q._ex); jobs.push({q, f: 'solImg', x, segs: sg}); if (sg.length) { q.solPage = sg[0].p; if (inK) q.solInKey = 1; } }
     }
-    delete q._rs; delete q._ss;
+    delete q._rs; delete q._ss; delete q._ex;
   });
   const srcs = [ext, kExt].filter((x, i, a) => x && a.indexOf(x) === i);
   const plan = srcs.map(x => {
@@ -1403,7 +1686,7 @@ async function attachImages(ext, qs, onProg, kExt, kOff) {
       await page.render({canvasContext: g0, viewport: vp}).promise;
       byPage.get(p).forEach(({ji, k}) => {
         const sg = jobs[ji].segs[k];
-        const {x0, x1, y0, y1} = segPixels(g0, pg, sg, SC, cv.width, cv.height);
+        const {x0, x1, y0, y1} = segPixels(g0, sg.pg || pg, sg, SC, cv.width, cv.height);
         if (y1 - y0 < 8 || x1 - x0 < 8) return;
         const c2 = document.createElement('canvas'); c2.width = x1 - x0; c2.height = y1 - y0;
         const g = c2.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c2.width, c2.height);
@@ -1640,10 +1923,15 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
       if (text.replace(/\s/g, '').length < 40) { log('✗ Không đọc được chữ trong file này (ảnh quá mờ hoặc file rỗng).', 'err'); R.error = 'Không đọc được chữ trong file'; continue; }
       PARSE_DEFAULT = labels.subject === 'Ngữ văn' ? 'essay' : 'short';
       PARSE_MULTI = !!examOpt; PARSE_TOPICS = !!multiTopic && !examOpt;
-      let res; try { res = parseQuestionBank(text, f.name, !!((ext || kExt) && withImg)); } finally { PARSE_MULTI = false; PARSE_TOPICS = false; }
+      let res; try {
+        let objs = null;
+        if (ext) objs = ext.lines.slice();
+        if (kExt) { objs = objs || []; kExt.lines.forEach((l, i) => { objs[kOff + i] = l; }); }
+        res = parseQuestionBank(text, f.name, !!((ext || kExt) && withImg), objs);
+      } finally { PARSE_MULTI = false; PARSE_TOPICS = false; }
       if (!res.questions.length) { log('✗ Không nhận diện được câu hỏi nào (cần dạng "Câu 1. ... A. ... B. ..." hoặc có nhãn Câu/Bài).', 'err'); R.error = 'Không nhận diện được câu hỏi nào'; continue; }
       const topicOf = buildTopicIndex(labels, batchId);
-      res.questions.forEach(q => { const tp = q._tp; delete q._tp; Object.assign(q, labels); if (tp) q.topic = tp; q.batch = batchId; q.at = batchAt; if (!q.topic) q.topic = topicOf(q) || guessTopic(labels.subject, labels.grade, q); });
+      res.questions.forEach(q => { const tp = q._tp; delete q._tp; Object.assign(q, labels); if (tp) q.topic = tp; q.batch = batchId; q.at = batchAt; if (!q.topic) { const t = q._full ? {q: q._full} : q; q.topic = topicOf(t) || guessTopic(labels.subject, labels.grade, t); } });
       if (multiTopic && !examOpt) {   // một file chứa nhiều chuyên đề: mỗi tiêu đề (§n …, CHUYÊN ĐỀ n: …) mở một chuyên đề, cùng tên thì gộp
         const cnt = new Map(); res.questions.forEach(q => { if (q.topic) cnt.set(q.topic, (cnt.get(q.topic) || 0) + 1); });
         if (res.topics && res.topics.length) {
@@ -1653,7 +1941,7 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
       }
       const eo = examOpt && examOpt.byName.get(f.name);
       if (!(eo && res.segs && res.segs.length > 1)) res.questions.forEach(q => { delete q._seg; });   // nhãn đề tạm: chỉ giữ khi tách thành nhiều đề
-      if (eo && res.segs && res.segs.length > 1) {   // một file chứa nhiều đề: mỗi “PHẦN I” mở đầu một đề; số đề lấy từ “ĐỀ SỐ n” (trùng số thì lấy số trống nhỏ nhất kế tiếp)
+      if (eo && res.segs && res.segs.length > 1) {   // một file chứa nhiều đề: mỗi “PHẦN I” (hoặc một đề tự luận) mở đầu một đề; số đề lấy từ “ĐỀ SỐ n” (trùng số thì lấy số trống nhỏ nhất kế tiếp)
         const used = new Set(), nos = res.segs.map(g => { let no = g.label && !used.has(g.label) ? g.label : 0; if (!no) { no = 1; while (used.has(no)) no++; } used.add(no); return no; });
         const cnts = res.segs.map(() => ({}));
         res.questions.forEach(q => {
@@ -1663,11 +1951,11 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
           Object.assign(q, {examId: batchId + '-' + eo.no + '-' + nos[k], examCat: examOpt.cat, examName: res.segs[k].code ? 'Mã đề ' + res.segs[k].code : 'Đề ' + nos[k], examNo: nos[k], examPart: part, examIdx: cnt[part]});
         });
         log(`   📑 File có ${res.segs.length} đề — tự tách thành ${res.segs.length} đề trong nhóm “${examOpt.cat}”:`, 'ok');
-        res.segs.forEach((g, k) => log(`      Đề ${nos[k]}${g.code ? ` · Mã đề ${g.code}` : ''}${g.label && g.label !== nos[k] ? ` (nhãn trong file: ĐỀ SỐ ${g.label})` : ''}: ${cnts[k].I || 0} TN · ${cnts[k].II || 0} Đ/S · ${cnts[k].III || 0} TLN`, 'ok'));
+        res.segs.forEach((g, k) => log(`      Đề ${nos[k]}${g.code ? ` · Mã đề ${g.code}` : ''}${g.label && g.label !== nos[k] ? ` (nhãn trong file: ĐỀ SỐ ${g.label})` : ''}: ${cnts[k].I || 0} TN · ${cnts[k].II || 0} Đ/S · ${cnts[k].III || 0} TLN${cnts[k].IV ? ` · ${cnts[k].IV} TL` : ''}`, 'ok'));
       } else if (eo) {   // đề thi: mỗi file là một đề — lưu kèm nhóm đề, tên đề, số đề, phần (I TN · II Đ/S · III TLN) và số câu trong phần
         const cnt = {};
         res.questions.forEach(q => { const part = {mcq: 'I', tf: 'II', short: 'III', essay: 'IV'}[q.t] || 'IV'; cnt[part] = (cnt[part] || 0) + 1; Object.assign(q, {examId: batchId + '-' + eo.no, examCat: examOpt.cat, examName: eo.name, examNo: eo.no, examPart: part, examIdx: cnt[part]}); });
-        log(`   📑 Lưu thành “${examOpt.cat} · ${eo.name}” (Đề ${eo.no}): ${cnt.I || 0} TN · ${cnt.II || 0} Đ/S · ${cnt.III || 0} TLN.`, 'ok');
+        log(`   📑 Lưu thành “${examOpt.cat} · ${eo.name}” (Đề ${eo.no}): ${cnt.I || 0} TN · ${cnt.II || 0} Đ/S · ${cnt.III || 0} TLN${cnt.IV ? ` · ${cnt.IV} TL` : ''}.`, 'ok');
       }
       if (ext || kExt) {   // đáp án trắc nghiệm = phương án được gạch chân trong phần hướng dẫn giải (nếu đề trình bày kiểu đó)
         try { const nu = await detectUnderlined(ext, res.questions, kExt, kOff); if (nu) log(`   ✓ Đọc được ${nu} đáp án trắc nghiệm từ phương án được gạch chân trong phần hướng dẫn giải.`, 'ok'); }
@@ -1680,6 +1968,11 @@ async function importSmart(files, labels, withImg, onChange, examOpt, aiOn, mult
         log(`Đang cắt ảnh ${res.questions.length} câu hỏi và lời giải để giữ nguyên định dạng...`);
         try { nImg = await attachImages(ext, res.questions, (i, n) => { bar.style.width = ((fi + 0.6 + 0.4 * i / n) / exams.length * 100) + '%'; }, kExt, kOff); }
         catch (e) { log('⚠ Không cắt được ảnh (' + (e && e.message || e) + ') — dùng văn bản thuần.', 'warn'); res.questions.forEach(q => { delete q._rs; delete q._ss; }); }
+      }
+      essayDone(res.questions);
+      if (res.essayExam) {
+        const nKey = res.questions.filter(q => q.t === 'essay' && q.aiAns).length, nPts = res.questions.filter(q => q.pts).length;
+        log(`   ✍ Đề tự luận: mỗi “Bài” là một câu${nPts ? `, chấm theo thang điểm của đề (${nPts} câu có điểm)` : ''}${nKey ? `; ${nKey} câu có đáp số gợi ý từ lời giải — cần kiểm tra lại` : ''}.`, 'ok');
       }
       const nSol = res.questions.filter(hasSol).length, nBad = res.questions.filter(q => !q.solImg && solGarbled(q)).length;
       if (nSol) log(`   📘 Đọc được lời giải chi tiết của ${nSol}/${res.questions.length} câu.`, 'ok');
@@ -1730,6 +2023,7 @@ function openSmartImport(onChange, opt = {}) {
     <p style="font-size:12px;color:#475467;margin:0 0 10px">Chọn khối rồi tải file lên. Hệ thống <b>tự cắt từng câu, tự phân dạng</b> (trắc nghiệm · đúng/sai · trả lời ngắn · tự luận), <b>tự đọc đáp án và lời giải</b> trong file. Đọc được cả PDF scan (ảnh).</p>
     <div class="lb-row" style="gap:10px"><label style="flex:1;font-size:11px;color:#475467">KHỐI LỚP<select id="si-g" style="${sel}">${GRADES.map(g => `<option value="${g}" ${g === gr ? 'selected' : ''}>Khối ${g}</option>`).join('')}</select></label>
       <label style="flex:1;font-size:11px;color:#475467">MÔN<select id="si-s" style="${sel}">${SUBJECTS.map(s => `<option ${s === sub ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label></div>
+    <label style="display:block;margin-top:10px;font-size:11px;color:#475467">LOẠI ĐỀ<select id="si-type" style="${sel}"><option value="auto">Tự động nhận diện</option><option value="new">Trắc nghiệm theo cấu trúc mới (Phần I/II/III)</option><option value="essay">Tự luận</option><option value="mixed">Trắc nghiệm + Tự luận</option></select></label>
     <label style="display:block;margin-top:10px;font-size:11px;color:#475467">CHUYÊN ĐỀ<input id="si-tp" list="si-tpl" placeholder="Chọn gợi ý hoặc tự nhập — để trống thì hệ thống tự đoán theo nội dung câu" style="${sel}"><datalist id="si-tpl"></datalist></label>
     <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin:12px 0 4px;cursor:pointer"><input type="checkbox" id="si-exam"> <b>📑 Đây là các đề thi</b> <span style="color:#667085">(mỗi file là một đề — lưu riêng từng đề để giao nguyên đề; câu vẫn được xếp vào chuyên đề)</span></label>
     <label id="si-multirow" style="display:flex;gap:8px;align-items:center;font-size:12px;margin:4px 0;cursor:pointer"><input type="checkbox" id="si-multi"> <b>📚 File có nhiều chuyên đề / bài học</b> <span style="color:#667085">(tự tách theo tiêu đề “§1 …”, “CHUYÊN ĐỀ 2: …”, “BÀI 3: …” — mỗi tiêu đề là một chuyên đề, cùng tên thì gộp)</span></label>
@@ -1793,6 +2087,7 @@ function openSmartImport(onChange, opt = {}) {
   $('#si-s', m.b).onchange = fillTp; $('#si-g', m.b).onchange = fillTp; fillTp();
   $('#si-go', m.b).onclick = () => { const labels = {subject: $('#si-s', m.b).value, grade: $('#si-g', m.b).value, topic: $('#si-tp', m.b).value.trim()}, wi = $('#si-img', m.b).checked;
     PARSE_PAIRED = $('#si-sol', m.b).checked ? 'on' : 'auto';
+    PARSE_TYPE = $('#si-type', m.b).value;
     let examOpt = null;
     if ($('#si-exam', m.b).checked) {
       const cat = $('#si-cat', m.b).value.trim(), ef = examFiles(), byName = new Map(), used = new Set();
@@ -1973,7 +2268,8 @@ async function importBankFiles(files, labels, onChange) {
       let text, ext = null;
       if (isPdf) { ext = await extractPdfText(f, (p, n) => seg(p / n * 0.5)); text = ext.text; } else text = await f.text();
       if (text.replace(/\s/g, '').length < 40) { log('✗ Không đọc được chữ — có thể là PDF dạng ảnh scan (cần OCR) hoặc file rỗng.', 'err'); continue; }
-      const res = parseQuestionBank(text, f.name, !!(ext && withImg));
+      PARSE_TYPE = 'auto';
+      const res = parseQuestionBank(text, f.name, !!(ext && withImg), ext && ext.lines);
       if (!res.questions.length) { log('✗ Không nhận diện được câu hỏi nào (cần dạng "Câu 1. ... A. ... B. ...").', 'err'); continue; }
       res.questions.forEach(q => Object.assign(q, labels));
       let nImg = 0;
@@ -1982,6 +2278,7 @@ async function importBankFiles(files, labels, onChange) {
         try { nImg = await attachImages(ext, res.questions, (i, n) => seg(0.5 + i / n * 0.5)); }
         catch (e) { log('⚠ Không cắt được ảnh (' + (e && e.message || e) + ') — dùng văn bản thuần.', 'warn'); res.questions.forEach(q => { delete q._rs; delete q._ss; }); }
       }
+      essayDone(res.questions);
       const before = new Set((S.bank || []).map(x => x.id)), n = addToBank(res.questions), d = res.questions.length - n;
       const kept = new Set((S.bank || []).map(x => x.id));
       dropImgs(res.questions.filter(q => !kept.has(q.id)));   // dọn ảnh của câu trùng
@@ -2112,8 +2409,9 @@ function openBankManager(onChange, opts) {
   };
   const optsOf = (arr, cur, allLabel, fmtF) => `<option value="all" ${cur === 'all' ? 'selected' : ''}>${allLabel}</option><option value="none" ${cur === 'none' ? 'selected' : ''}>(Chưa gắn nhãn)</option>${arr.map(x => `<option value="${esc(x)}" ${cur === x ? 'selected' : ''}>${esc(fmtF ? fmtF(x) : x)}</option>`).join('')}`;
   const SELS = 'padding:4px;border:1px solid #cbd5e1;border-radius:6px;font-size:10px';
+  const INP = 'padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:10px';
   const ctl = q => {
-    if (q.t === 'essay') return '';
+    if (q.t === 'essay') return `<label title="Điểm của câu theo thang điểm của đề (để trống = 1 phần như các câu khác)">Điểm <input data-f="pts" inputmode="decimal" value="${q.pts ? String(q.pts).replace('.', ',') : ''}" placeholder="—" style="width:58px;${INP}"></label>`;
     if (isTfg(q)) return q.sts.map((_, i) => `<select data-f="ans4" data-k="${i}" title="Ý ${'abcd'[i]}" style="${SELS}"><option value="-1">${'abcd'[i]}: ?</option><option value="0" ${q.ans && q.ans[i] === 0 ? 'selected' : ''}>${'abcd'[i]}: Đúng</option><option value="1" ${q.ans && q.ans[i] === 1 ? 'selected' : ''}>${'abcd'[i]}: Sai</option></select>`).join('');
     if (q.t === 'short') return `<input data-f="ans" value="${esc(q.ans == null ? '' : q.ans)}" placeholder="Đáp án đúng" style="width:130px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:10px">`;
     const labels = q.t === 'tf' ? ['Đúng', 'Sai'] : (q.opts || []).map((_, j) => 'ABCD'[j]);
@@ -2152,6 +2450,14 @@ function openBankManager(onChange, opts) {
           ${q.examId ? `<span class="pill" style="background:#e0e7ff;color:#3730a3" title="Câu thuộc đề thi — dùng khi nhập đáp án theo đề">${esc(q.examName || 'Đề')} · De${q.examNo}.${q.examPart}.${String(q.examIdx || 0).padStart(2, '0')}</span>` : ''}
           <span style="color:#98a2b3">${esc(q.src || '')}</span>
         </div>
+        ${q.t === 'essay' ? `<div class="bk-parts" style="margin-top:5px;padding:6px 8px;border:1px dashed #cbd5e1;border-radius:6px;font-size:10px">
+          <div style="color:#475467;margin-bottom:3px"><b>Đáp số từng ý</b> — ý có đáp số được máy tự chấm khi học sinh nhập đúng; để trống đáp số = giáo viên chấm tay. Nhiều giá trị ngăn bằng “;”, số thập phân dùng dấu phẩy.</div>
+          ${(q.parts || []).map((p, i) => `<div style="display:flex;gap:4px;align-items:center;margin:2px 0;flex-wrap:wrap">
+            <input data-f="pk" data-k="${i}" value="${esc(p.k || '')}" placeholder="Ý" title="Nhãn ý (vd. a, 1b)" style="width:44px;${INP}">
+            <input data-f="pa" data-k="${i}" value="${esc(p.ans || '')}" placeholder="Đáp số (trống = chấm tay)" style="width:170px;${INP}">
+            <input data-f="pp" data-k="${i}" inputmode="decimal" value="${p.pts == null ? '' : String(p.pts).replace('.', ',')}" placeholder="điểm" title="Điểm của ý (để trống = chia đều phần còn lại)" style="width:58px;${INP}">
+            <button class="btn btn-outline" data-bk="part-del" data-k="${i}" style="font-size:9px;padding:2px 7px">✕</button></div>`).join('')}
+          <button class="btn btn-outline" data-bk="part-add" style="font-size:9px;padding:2px 8px;margin-top:2px">+ Thêm ý</button></div>` : ''}
         <details data-solbox="${esc(q.id)}" ${solOpen.has(q.id) ? 'open' : ''} style="margin-top:5px;font-size:10px"><summary style="cursor:pointer;font-weight:700;color:${!q.solImg && solGarbled(q) ? '#b45309' : hasSol(q) ? '#166534' : '#98a2b3'}">📘 Lời giải chi tiết${q.solImg ? ' · có ảnh' : solGarbled(q) ? ' · ⚠ chữ bị vỡ công thức, học sinh không thấy' : q.sol ? '' : ' · chưa có (bấm để thêm)'}</summary>
           ${!q.solImg && solGarbled(q) ? `<div style="margin-top:4px;padding:6px 8px;border-radius:6px;background:#fff7ed;color:#9a3412;font-size:11px">⚠ Lời giải này có công thức; khi đọc chữ từ PDF, phân số, tích phân, π… bị tách thành ký hiệu rời nên không đọc được và <b>không hiện cho học sinh</b>. Cách sửa: <b>import lại file ${esc(q.src || 'gốc')}</b> (để tick “Giữ nguyên định dạng”) — hệ thống tự bổ sung <b>ảnh lời giải</b> vào câu này, không tạo câu trùng; hoặc gõ lại lời giải ở ô dưới.</div>` : ''}
           ${q.solImg ? `<img src="${imgSrc(q.solImg)}" alt="Ảnh lời giải" style="max-width:100%;display:block;border:1px solid #bbf7d0;border-radius:4px;margin-top:4px"><button class="btn btn-outline" data-bk="del-solimg" style="font-size:9px;padding:2px 8px;margin-top:3px">✕ Bỏ ảnh lời giải</button>` : ''}
@@ -2235,6 +2541,13 @@ function openBankManager(onChange, opts) {
     else if (t.dataset.f === 'subject' || t.dataset.f === 'grade') q[t.dataset.f] = t.value;
     else if (t.dataset.f === 'topic') q.topic = t.value.trim();
     else if (t.dataset.f === 'lv') { q.lv = +t.value; delete q.lvAuto; }
+    else if (t.dataset.f === 'pts') { const v = +String(t.value).trim().replace(',', '.'); if (t.value.trim() && v > 0 && v <= 100) q.pts = v; else { if (t.value.trim()) toast('Điểm của câu phải lớn hơn 0 và tối đa 100'); delete q.pts; } }
+    else if (/^p[kap]$/.test(t.dataset.f || '')) {
+      const i = +t.dataset.k; q.parts = (q.parts || []).map(p => ({...p})); const p = q.parts[i]; if (!p) return;
+      if (t.dataset.f === 'pk') { const k = t.value.trim().slice(0, 12); if (q.parts.some((x, j) => j !== i && (x.k || '') === k)) { toast('Hai ý trong cùng một câu không được trùng nhãn'); t.value = p.k || ''; return; } p.k = k; }
+      else if (t.dataset.f === 'pa') { const v = t.value.trim().slice(0, 60); if (v) p.ans = v; else delete p.ans; delete q.aiAns; }
+      else { const v = +String(t.value).trim().replace(',', '.'); if (t.value.trim() && v >= 0 && v <= 100) p.pts = v; else { if (t.value.trim()) toast('Điểm của ý phải từ 0 đến 100'); delete p.pts; } }
+    }
     else return;
     touched(q); draw();
   });
@@ -2348,6 +2661,13 @@ function openBankManager(onChange, opts) {
       if (!confirm(`Xóa CẢ FILE import “${name}”: ${qs.length} câu (kể cả câu đang bị ẩn bởi bộ lọc)?\n\nViệc xóa chỉ được ghi vào cơ sở dữ liệu khi bạn bấm “💾 Lưu thay đổi” (có thể bấm “Hủy thay đổi” để khôi phục).`)) return;
       dropLater(qs); S.bank = S.bank.filter(q => !inB(q)); sel.clear(); pinned.clear(); st.b = 'all'; st.p = 0; save(); onChange && onChange();
       toast(`Đã xóa ${qs.length} câu của “${name}” — nhớ bấm 💾 Lưu thay đổi để ghi lại`);
+    }
+    else if (a === 'part-add' || a === 'part-del') {
+      const q = (S.bank || []).find(x => x.id === btn.closest('.bk-row').dataset.id); if (!q) return;
+      const ps = (q.parts || []).map(p => ({...p}));
+      if (a === 'part-add') { const used = new Set(ps.map(p => p.k || '')); ps.push({k: [...'abcdefghijklmnopqrstuvwxyz'].find(c => !used.has(c)) || String(ps.length + 1)}); } else ps.splice(+btn.dataset.k, 1);
+      if (ps.length) q.parts = ps; else delete q.parts;
+      touched(q); draw();
     }
     else if (a === 'ai-ok') { const q = (S.bank || []).find(x => x.id === btn.closest('.bk-row').dataset.id); if (q) { delete q.aiAns; touched(q); } }
     else if (a === 'ai-ok-all') {
@@ -3273,6 +3593,41 @@ function bindVarPicker(root, vs, roster, pick, ns, redraw, canChange) {
   });
 }
 
+/* ---------- Câu tự luận: bài làm là chuỗi (kiểu cũ) hoặc {text, photos, parts} ---------- */
+const ES_MAX_PHOTOS = 8, ES_PICK_MS = 180000;
+function esVal(a) {
+  const o = a && typeof a === 'object' && !Array.isArray(a) ? a : {text: typeof a === 'string' ? a : ''};
+  return {text: String(o.text || ''), photos: Array.isArray(o.photos) ? o.photos.map(String) : [], parts: {...(o.parts || {})}};
+}
+const esFilled = a => { const v = esVal(a); return !!(v.text.trim() || v.photos.length || Object.values(v.parts).some(x => String(x).trim())); };
+const esNum = x => String(Math.round(Number(x || 0) * 100) / 100).replace('.', ',');
+const esLabel = k => 'Đáp số' + (k ? ' ý ' + k : '');
+const esThumb = (id, k) => `<img class="es-img lbp-zoomable" data-zoom="1" loading="lazy" src="/api/img/${encodeURIComponent(id)}" alt="Ảnh bài làm ${k + 1}">`;
+// Ô làm bài của một câu tự luận (dùng chung cho đề thường và đề ảnh)
+function esControlHTML(q, i, a) {
+  const v = esVal(a), auto = (q.parts || []).filter(p => p.auto);
+  return `<div class="es-box" data-es-box="${i}">
+    <div class="es-btns"><label class="btn btn-blue es-pick">📷 Chụp ảnh bài làm<input type="file" accept="image/*" capture="environment" multiple data-es="file" data-es-cam="1" data-i="${i}"></label>
+      <label class="btn btn-outline es-pick">🖼 Tải ảnh có sẵn<input type="file" accept="image/*" multiple data-es="file" data-i="${i}"></label></div>
+    <div class="es-photos">${esPhotosHTML(v.photos, i)}</div>
+    <div class="es-status" role="status"></div>
+    ${auto.length ? `<div class="es-parts">${auto.map(p => `<label class="es-part"><span>${esc(esLabel(p.k))}</span><input class="xm-short" data-es="part" data-i="${i}" data-k="${esc(p.k)}" value="${esc(v.parts[p.k] || '')}" inputmode="decimal" maxlength="60" autocomplete="off"></label>`).join('')}<small>Số thập phân dùng dấu phẩy (ví dụ 34,1). Nhiều giá trị ngăn cách bằng dấu chấm phẩy (;).</small></div>` : ''}
+    <label class="es-note">Ghi chú / lời giải gõ tay (không bắt buộc)<textarea class="xm-essay" data-es="text" data-i="${i}" placeholder="Trình bày bài làm của bạn (giáo viên sẽ chấm)">${esc(v.text)}</textarea></label>
+  </div>`;
+}
+const esPhotosHTML = (photos, i) => photos.map((id, k) => `<span class="es-ph">${esThumb(id, k)}<button type="button" class="es-del" data-es="del" data-i="${i}" data-n="${k}" aria-label="Xóa ảnh ${k + 1}">✕</button></span>`).join('') + (photos.length ? `<small>${photos.length}/${ES_MAX_PHOTOS} ảnh</small>` : '');
+// Bài làm tự luận khi xem lại / chấm: ảnh, chữ, đáp số từng ý (đúng/sai) và đáp án nếu được xem
+function essayAnswerHTML(q, d, given, o) {
+  o = o || {};
+  const v = esVal(given), who = o.who || 'Bạn chọn', keys = o.keys || d.parts_key || {}, right = (d.auto && d.auto.parts) || {};
+  const has = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+  const rows = (q.parts || []).filter(p => has(right, p.k) || has(keys, p.k) || v.parts[p.k]).map(p => {
+    const r = has(right, p.k) ? !!right[p.k] : null;
+    return `<tr class="${r == null ? '' : r ? 'rv-ok' : 'rv-bad'}"><td><b>${esc(esLabel(p.k))}</b></td><td>${who}: <b>${v.parts[p.k] ? esc(v.parts[p.k]) : '—'}</b> ${r == null ? '' : r ? '✓' : '✗'}</td>${has(keys, p.k) ? `<td>Đáp án: <b class="rv-key">${esc(keys[p.k])}</b></td>` : ''}</tr>`;
+  }).join('');
+  return `<div class="es-ans">${v.photos.length ? `<div class="es-cap">Ảnh bài làm (${v.photos.length}) — bấm để phóng to</div><div class="es-photos">${v.photos.map(esThumb).join('')}</div>` : ''}${v.text.trim() ? `<div class="es-text">Bài làm gõ tay: <b>${esc(v.text)}</b></div>` : ''}${rows ? `<table class="rv-tf">${rows}</table>` : ''}${!v.photos.length && !v.text.trim() && !rows ? `<div class="rv-line">${who}: <b>—</b></div>` : ''}</div>`;
+}
+
 /* Xem lại từng câu: đáp án đã chọn, đáp án đúng, lời giải. who = “Bạn chọn” (học sinh) hoặc “Học sinh chọn” (giáo viên). */
 // rep (tùy chọn, dùng cho học sinh): {map: {số câu: báo cáo đã gửi}} → mỗi câu chấm tự động có nút “🚩 Báo đáp án sai” hoặc trạng thái báo cáo
 function reviewHTML(qs, details, who, rep, tools, pages) {
@@ -3284,11 +3639,16 @@ function reviewHTML(qs, details, who, rep, tools, pages) {
   return head + pg + qs.map((q, i) => {
     const d = details[i] || {}, sc = d.score, g = d.given, key = d.key, reveal = has(key) || has(d.sol);
     const blank = g == null || g === '' || (Array.isArray(g) && g.every(v => v == null));
-    const pill = sc == null ? (d.manual != null ? `<span class="pill ok">GV chấm ${String(d.manual).replace('.', ',')} điểm</span>` : '<span class="pill">Tự luận · chờ giáo viên chấm</span>')
-      : d.max_pts != null ? (sc === 1 ? `<span class="pill ok">✓ Đúng · +${String(d.pts).replace('.', ',')} điểm</span>` : sc > 0 ? `<span class="pill warn">Đúng một phần · ${String(d.pts).replace('.', ',')}/${String(d.max_pts).replace('.', ',')} điểm</span>` : `<span class="pill bad">✗ ${blank ? 'Bỏ trống' : 'Sai'} · 0/${String(d.max_pts).replace('.', ',')} điểm</span>`)
+    const au = d.auto, pm = d.max_pts != null ? [d.pts, d.max_pts] : d.w != null && sc != null ? [sc * d.w, d.w] : null;   // [điểm đạt, điểm tối đa] của câu
+    const pill = sc == null ? (d.manual != null ? `<span class="pill ok">GV chấm ${esNum(d.manual * (d.w || 1))}${d.w ? '/' + esNum(d.w) : ''} điểm</span>`
+        : au && au.all ? `<span class="pill ${au.pts >= au.max ? 'ok' : au.pts > 0 ? 'warn' : 'bad'}">Chấm tự động ${esNum(au.pts)}/${esNum(au.max)} điểm</span>`
+        : au ? `<span class="pill warn">Đáp số ${esNum(au.pts)}/${esNum(au.max)} điểm · phần còn lại chờ giáo viên chấm</span>`
+        : `<span class="pill">Tự luận · chờ giáo viên chấm${d.w ? ` · ${esNum(d.w)} điểm` : ''}</span>`)
+      : pm ? (sc === 1 ? `<span class="pill ok">✓ Đúng · +${esNum(pm[0])} điểm</span>` : sc > 0 ? `<span class="pill warn">Đúng một phần · ${esNum(pm[0])}/${esNum(pm[1])} điểm</span>` : `<span class="pill bad">✗ ${blank ? 'Bỏ trống' : 'Sai'} · 0/${esNum(pm[1])} điểm</span>`)
       : sc === 1 ? '<span class="pill ok">✓ Đúng</span>' : sc > 0 ? `<span class="pill warn">Đúng một phần · ${String(sc).replace('.', ',')} điểm</span>` : `<span class="pill bad">✗ ${blank ? 'Bỏ trống' : 'Sai'}</span>`;
     let body;
-    if (isTfg(q)) {   // đúng/sai 4 ý: từng ý bạn chọn gì, đáp án là gì
+    if (q.t === 'essay') body = essayAnswerHTML(q, d, g, {who});
+    else if (isTfg(q)) {   // đúng/sai 4 ý: từng ý bạn chọn gì, đáp án là gì
       body = `<table class="rv-tf">${q.sts.map((st, k) => {
         const gv = Array.isArray(g) ? g[k] : null, kv = Array.isArray(key) ? key[k] : undefined, ok = kv !== undefined && gv === kv;
         return `<tr class="${kv === undefined ? '' : ok ? 'rv-ok' : 'rv-bad'}"><td><b>${'abcd'[k]})</b> ${imgq(q) || q.photo ? '' : esc(st)}</td><td>${who}: <b>${gv === 0 ? 'Đúng' : gv === 1 ? 'Sai' : '—'}</b></td>${kv === undefined ? '' : `<td>Đáp án: <b>${kv === 0 ? 'Đúng' : 'Sai'}</b> ${ok ? '✓' : '✗'}</td>`}</tr>`;
@@ -3301,7 +3661,7 @@ function reviewHTML(qs, details, who, rep, tools, pages) {
     } else {
       const show = q.opts ? (Number.isInteger(g) ? 'ABCD'[g] : '—') : (blank ? '—' : esc(g));
       const ks = !has(key) || sc == null ? '' : q.opts ? (Number.isInteger(key) ? 'ABCD'[key] : '') : esc(key);
-      body = `<div class="rv-line"><span class="${sc == null ? '' : sc === 1 ? 'rv-ok' : 'rv-bad'}" style="${q.t === 'essay' ? 'white-space:pre-wrap' : ''}">${who}: <b>${show}</b></span>${ks !== '' ? ` · Đáp án đúng: <b class="rv-key">${ks}</b>` : ''}</div>`;
+      body = `<div class="rv-line"><span class="${sc == null ? '' : sc === 1 ? 'rv-ok' : 'rv-bad'}">${who}: <b>${show}</b></span>${ks !== '' ? ` · Đáp án đúng: <b class="rv-key">${ks}</b>` : ''}</div>`;
     }
     const sq = {sol: d.sol, solImg: d.solImg, solBad: d.solBad};
     const sol = hasSol(sq) ? `<div class="sol rv-sol"><b>📘 Lời giải chi tiết:</b> ${solBody(sq)}</div>` : (reveal ? '<div class="rv-nosol">Câu này chưa có lời giải chi tiết.</div>' : '');
@@ -3338,27 +3698,28 @@ function runExam(data, o) {
   // Giám sát chống gian lận (bài được giao có bật): ghi nhận rời trang / chuyển ứng dụng, chuyển cửa sổ, phím chụp màn hình, sao chép / dán, mở 2 tab
   const P = o.assignmentId && data.proctor && data.proctor.on ? {n: data.proctor.n || 0, max: data.proctor.max || 0, q: [], t: null, dialog: false} : null;
   const stopP = new AbortController();
-  const answered = () => ans.filter(a => a != null && a !== '' && !(Array.isArray(a) && a.every(x => x == null))).length;
+  const answered = () => qs.filter((_, i) => done(i)).length;
   const persist = () => { try { localStorage.setItem(KEYS, JSON.stringify(ans)); } catch (e) { /* bỏ qua */ } };
   // Giao diện thi toàn màn hình: thanh trên (học sinh · đề · vi phạm · đồng hồ), đề chia Phần I/II/III/IV, phiếu trả lời tô ô bên phải, chữ chìm tên học sinh
   b.closest('.lb-overlay').classList.add('xm-ov'); b.parentElement.classList.add('xm-modal');
   const kindOf = q => isTfg(q) ? 'tf' : q.opts ? 'mcq' : q.t === 'short' ? 'short' : 'essay';
   const PARTS = [['mcq', 'Phần I', 'Trắc nghiệm nhiều phương án lựa chọn', 'Mỗi câu chọn một phương án.'], ['tf', 'Phần II', 'Trắc nghiệm đúng sai', 'Mỗi ý a), b), c), d) chọn Đúng hoặc Sai.'],
-    ['short', 'Phần III', 'Trắc nghiệm trả lời ngắn', 'Ghi đáp án là một số (dùng dấu phẩy cho số thập phân).'], ['essay', 'Phần IV', 'Tự luận', 'Trình bày bài làm; giáo viên chấm.']];
+    ['short', 'Phần III', 'Trắc nghiệm trả lời ngắn', 'Ghi đáp án là một số (dùng dấu phẩy cho số thập phân).'], ['essay', 'Phần IV', 'Tự luận', 'Làm ra giấy rồi chụp ảnh bài làm (hoặc gõ lời giải); ghi thêm đáp số nếu câu hỏi yêu cầu.']];
   const phPages = (Array.isArray(data.pages) && data.pages.length ? data.pages : data.variation && Array.isArray(data.variation.pages) ? data.variation.pages : []).map(String);
   // chế độ đề ảnh nguyên trang: chỉ khi còn câu ảnh chưa được cắt; mọi câu ảnh đã có ảnh riêng → làm bài như đề thường (thẻ từng câu)
   const PH = qs.some(q => q.photo && !q.img) && (phPages.length > 0 || qs.every(q => q.photo));
   const idx = {mcq: [], tf: [], short: [], essay: []}, num = [];
   qs.forEach((q, i) => { const k = kindOf(q); idx[k].push(i); num[i] = idx[k].length; });
-  const done = i => { const a = ans[i]; return a != null && a !== '' && !(Array.isArray(a) && a.every(x => x == null)); };
+  const done = i => { const a = ans[i]; if (kindOf(qs[i]) === 'essay') return esFilled(a); return a != null && a !== '' && !(Array.isArray(a) && a.every(x => x == null)); };
   const qHTML = (q, i) => {
     const k = kindOf(q); let ctl;
     if (k === 'tf') ctl = `<div class="xm-tf">${q.sts.map((st, kk) => `<div class="xm-tfrow"><b>${'abcd'[kk]})</b><span>${imgq(q) ? '' : esc(st)}</span><span class="xm-tfbtn">${[0, 1].map(v => `<button type="button" class="${ans[i] && ans[i][kk] === v ? 'sel' : ''}" data-i="${i}" data-k="${kk}" data-v="${v}">${v ? 'Sai' : 'Đúng'}</button>`).join('')}</span></div>`).join('')}</div>`;
     else if (k === 'mcq') ctl = `<div class="xm-opts${q.photo && q.img ? ' xm-abcd' : ''}">${q.opts.map((t, j) => `<div class="ans-opt xm-opt ${ans[i] === j ? 'sel' : ''}" data-i="${i}" data-v="${j}"><span class="xm-l">${'ABCD'[j]}</span><span class="xm-ot">${optText(q, t) || ''}</span></div>`).join('')}</div>`;
     else if (k === 'short') ctl = `<input class="xm-short" data-i="${i}" data-txt="1" value="${esc(ans[i] || '')}" placeholder="Nhập đáp án" autocomplete="off">`;
-    else ctl = `<textarea class="xm-essay" data-i="${i}" data-txt="1" placeholder="Trình bày bài làm của bạn (giáo viên sẽ chấm)">${esc(ans[i] || '')}</textarea>`;
-    if (q.photo && q.img) return `<div class="q-item xm-q xm-pq" id="xq${i}"><div class="qn"><b class="xm-num">Câu ${num[i]}.</b></div><img class="q-img xm-qimg lbp-zoomable" data-zoom="1" loading="lazy" src="${imgSrc(q.img)}" alt="Nội dung câu ${num[i]}">${ctl}</div>`;
-    return `<div class="q-item xm-q" id="xq${i}"><div class="qn"><b class="xm-num">Câu ${num[i]}.</b> ${qBody(q)}</div>${ctl}</div>`;
+    else ctl = esControlHTML(q, i, ans[i]);
+    const pts = k === 'essay' && q.pts ? ` <span class="es-pts">(${esNum(q.pts)} điểm)</span>` : '';
+    if (q.photo && q.img) return `<div class="q-item xm-q xm-pq" id="xq${i}"><div class="qn"><b class="xm-num">Câu ${num[i]}.</b>${pts}</div><img class="q-img xm-qimg lbp-zoomable" data-zoom="1" loading="lazy" src="${imgSrc(q.img)}" alt="Nội dung câu ${num[i]}">${ctl}</div>`;
+    return `<div class="q-item xm-q" id="xq${i}"><div class="qn"><b class="xm-num">Câu ${num[i]}.</b>${pts} ${qBody(q)}</div>${ctl}</div>`;
   };
   const photoItem = i => {   // phiếu của đề ảnh: Đ/S từng ý, ô nhập ngắn, nút mở ô tự luận
     const k = kindOf(qs[i]), a = ans[i];
@@ -3416,15 +3777,57 @@ function runExam(data, o) {
     document.addEventListener('keydown', key, true);
     ov.onclick = e => { if (e.target.closest('[data-z]') || e.target === ov) close(); };
   };
+  /* Tự luận: ảnh bài làm được nén rồi tải lên ngay, bài làm chỉ giữ mã ảnh */
+  const esUp = {};   // số câu → {left: số ảnh đang tải, chain, err}
+  let closed = false;   // đã nộp xong → không ghi vào bài làm nữa
+  const uploading = () => Object.values(esUp).some(u => u.left);
+  const esSet = (i, patch) => { ans[i] = {...esVal(ans[i]), ...patch}; persist(); };
+  const esMark = i => {   // cập nhật phiếu trả lời và bộ đếm
+    const it = $(`.xs-it[data-go="${i}"]`, b);
+    if (it && PH) { it.classList.toggle('done', done(i)); const btn = $('.xs-essay', it); if (btn) btn.textContent = done(i) ? '✓ Đã viết · sửa' : '✎ Viết bài'; }
+    else if (it) it.outerHTML = sheetItem(i);
+    progress();
+  };
+  const esPaint = i => $$(`[data-es-box="${i}"]`, b).forEach(box => {
+    const v = esVal(ans[i]), u = esUp[i] || {};
+    $('.es-photos', box).innerHTML = esPhotosHTML(v.photos, i);
+    $('.es-status', box).textContent = u.left ? `⏳ Đang tải ảnh lên (còn ${u.left} ảnh)…` : u.err || '';
+    $$('input[type=file]', box).forEach(f => { f.disabled = v.photos.length + (u.left || 0) >= ES_MAX_PHOTOS; f.parentElement.classList.toggle('off', f.disabled); });
+  });
+  const esUpload = (i, files) => {
+    const u = esUp[i] || (esUp[i] = {left: 0, err: '', chain: Promise.resolve()});
+    const room = Math.max(0, ES_MAX_PHOTOS - esVal(ans[i]).photos.length - u.left), list = files.slice(0, room);
+    if (files.length > room) toast(`Mỗi câu tối đa ${ES_MAX_PHOTOS} ảnh`);
+    if (!list.length) return;
+    u.left += list.length; u.err = ''; esPaint(i);
+    list.forEach(f => { u.chain = u.chain.then(async () => {
+      try {
+        const data = await LBPhoto.compress(f, 1600);
+        const r = await LB.api.post('/api/answer-photos', {data});
+        if (!closed) esSet(i, {photos: [...esVal(ans[i]).photos, String(r.id)]});
+      } catch (e) { u.err = `Không tải được ảnh: ${e.message}`; toast(u.err); }
+      u.left--; if (!closed) { esPaint(i); esMark(i); }
+    }); });
+  };
+  // Mở máy ảnh / hộp chọn tệp làm trang mất focus hoặc bị ẩn: không tính là vi phạm giám sát (tối đa 3 phút)
+  let pickAt = 0, pickT = null;
+  const picking = () => !!pickAt && Date.now() - pickAt < ES_PICK_MS;
+  const pickEnd = () => { clearTimeout(pickT); pickT = setTimeout(() => { pickAt = 0; }, 1500); };
+  b.addEventListener('change', e => { const t = e.target; if (t.dataset.es !== 'file') return; pickEnd(); const files = [...t.files]; t.value = ''; if (!sent && files.length) esUpload(+t.dataset.i, files); });
+  b.addEventListener('cancel', e => { if (e.target.dataset.es === 'file') pickEnd(); }, true);
   const sheetOpen = on => xm.classList.toggle('sheet-open', on);
   $('#xsb', b).onclick = () => sheetOpen(true); $('.xs-close', b).onclick = () => sheetOpen(false);
   b.addEventListener('click', e => {
     if (sent) return;
+    if (e.target.dataset.es === 'file') { clearTimeout(pickT); pickAt = Date.now(); return; }
+    const del = e.target.closest('[data-es="del"]');
+    if (del) { const i = +del.dataset.i; esSet(i, {photos: esVal(ans[i]).photos.filter((_, k) => k !== +del.dataset.n)}); esPaint(i); esMark(i); return; }
     const es = PH && e.target.closest('[data-essay]');
-    if (es) {   // đề ảnh: tự luận mở ô nhập nhỏ
-      const i = +es.dataset.essay, em = modal(`<h2>Câu ${num[i]} · Tự luận</h2><textarea class="xm-essay" id="ph-es" placeholder="Trình bày bài làm của bạn (giáo viên sẽ chấm)" style="width:100%;min-height:180px">${esc(ans[i] || '')}</textarea><div class="lb-row" style="margin-top:10px"><button class="btn btn-blue" id="ph-esok" type="button">Xong</button></div>`);
-      const ta = $('#ph-es', em.b); ta.oninput = () => { ans[i] = ta.value; persist(); };
-      $('#ph-esok', em.b).onclick = () => { em.close(); refresh(i); };
+    if (es) {   // đề ảnh: tự luận mở khung làm bài phủ trên đề (không dùng modal() vì sẽ đóng mất màn hình thi)
+      const i = +es.dataset.essay, ov = document.createElement('div'); ov.className = 'es-ov';
+      ov.innerHTML = `<div class="es-dlg"><h2>Câu ${num[i]} · Tự luận${qs[i].pts ? ` (${esNum(qs[i].pts)} điểm)` : ''}</h2>${esControlHTML(qs[i], i, ans[i])}<div class="lb-row" style="margin-top:10px"><button class="btn btn-blue" id="ph-esok" type="button">Xong</button></div></div>`;
+      xm.append(ov); esPaint(i);
+      $('#ph-esok', ov).onclick = () => ov.remove();
       return;
     }
     const go = e.target.closest('.xs-n');
@@ -3438,9 +3841,15 @@ function runExam(data, o) {
     if (t.dataset.k !== undefined) { ans[i] = (ans[i] || qs[i].sts.map(() => null)).slice(); ans[i][+t.dataset.k] = v; } else ans[i] = v;
     persist(); refresh(i);
   });
+  b.addEventListener('input', e => {
+    const t = e.target, k = t.dataset.es; if (sent || (k !== 'text' && k !== 'part')) return;
+    const i = +t.dataset.i;
+    esSet(i, k === 'text' ? {text: t.value} : {parts: {...esVal(ans[i]).parts, [t.dataset.k]: t.value}}); esMark(i);
+  });
   b.addEventListener('input', e => { const t = e.target; if (t.dataset.txt) { const i = +t.dataset.i; ans[i] = t.value; persist(); const it = $(`.xs-it[data-go="${i}"]`, b); if (it && PH) it.classList.toggle('done', done(i)); else if (it) it.outerHTML = sheetItem(i); progress(); } });
   const submit = async auto => {
     if (sent) return;
+    if (!auto && uploading()) return toast('Ảnh bài làm đang tải lên — chờ một chút rồi bấm Nộp bài');
     if (!auto) {
       const miss = qs.length - answered();
       if (P) P.dialog = true;   // hộp xác nhận làm cửa sổ mất focus: không tính là vi phạm
@@ -3449,20 +3858,21 @@ function runExam(data, o) {
       if (!ok) return;
     }
     sent = true; clearInterval(tick); $('#sb', b).disabled = true;
+    if (uploading()) await Promise.race([Promise.all(Object.values(esUp).map(u => u.chain)), new Promise(r => setTimeout(r, 15000))]);   // tự nộp: chờ ảnh đang tải
     let res;
     try { res = await LB.api.post(o.submitUrl || `/api/assignments/${o.assignmentId}/submit`, {answers: ans, ...(auto === 'proctor' ? {proctor_auto: true} : {})}); }
     catch (e) { sent = false; $('#sb', b).disabled = false; return toast(e.message); }
-    stopP.abort(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    closed = true; stopP.abort(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     try { localStorage.removeItem(KEYS); } catch (e) { /* bỏ qua */ }
     showResult(res, auto);
   };
   const showResult = (res, auto) => {
     const rv = res.details ? reviewHTML(res.questions, res.details, undefined, undefined, undefined, res.pages || phPages) + ((o.assignmentId || o.submitUrl) ? '<div class="lb-note" style="margin-top:8px">🚩 Thấy đáp án nào sai? Bấm <b>Đóng</b>, rồi vào <b>📖 Xem lại bài</b> (hoặc <b>Xem lại</b> ở lịch sử luyện tập) và bấm <b>Báo đáp án sai</b> ở câu đó — có thể đính kèm ảnh để giáo viên kiểm tra.</div>' : '') : `<div class="lb-note">${esc(res.reveal_note || 'Giáo viên chưa cho xem đáp án chi tiết. Kết quả sẽ được thông báo sau.')} Bạn có thể xem lại bài làm bất cứ lúc nào ở mục <b>Bài của tôi → 📖 Xem lại bài</b>.</div>`;
     b.innerHTML = `<div class="xm-res"><h2>Kết quả · ${esc(data.title)}</h2>${auto === 'proctor' ? `<div class="lb-note" style="background:#fef2f2;border-color:#fecaca;color:#991b1b">⛔ Bài đã tự nộp vì rời khỏi bài làm / vi phạm quy chế ${P ? P.n : ''} lần (giáo viên đặt tối đa ${P ? P.max : ''} lần).</div>` : auto ? '<div class="lb-note">⏰ Hết giờ — bài của bạn đã được nộp tự động.</div>' : ''}
-      <div style="text-align:center;margin:8px 0 14px">${res.points ? `<div class="res-big">${String(res.score).replace('.', ',')}<small style="font-size:16px;color:#667085"> / ${String(res.max).replace('.', ',')} điểm</small></div>
-      <div style="font-size:13px;color:#475467">Quy ra thang 10: <b>${res.score10 == null ? '—' : String(res.score10).replace('.', ',')}</b> · thời gian làm bài <b>${fmtT(res.spent_sec || 0)}</b>${res.duration_min ? ` / ${res.duration_min} phút` : ''}${res.overtime ? ' · <b style="color:#b91c1c">quá giờ</b>' : ''}</div>`
+      <div style="text-align:center;margin:8px 0 14px">${res.points ? `<div class="res-big">${res.essay_pending && !res.max ? '—' : `${esNum(res.score)}<small style="font-size:16px;color:#667085"> / ${esNum(res.max)} điểm</small>`}</div>
+      <div style="font-size:13px;color:#475467">Quy ra thang 10${res.essay_pending ? ' (tạm tính)' : ''}: <b>${res.score10 == null ? '—' : String(res.score10).replace('.', ',')}</b>${res.spent_sec != null ? ` · thời gian làm bài <b>${fmtT(res.spent_sec)}</b>${res.duration_min ? ` / ${res.duration_min} phút` : ''}` : ''}${res.overtime ? ' · <b style="color:#b91c1c">quá giờ</b>' : ''}${res.late ? ' · <b style="color:#b91c1c">nộp trễ</b>' : ''}</div>${res.essay_pending ? '<div class="es-pend">✎ Phần tự luận đang chờ giáo viên chấm</div>' : ''}`
       : `<div class="res-big">${res.score10 == null ? '—' : String(res.score10).replace('.', ',')}<small style="font-size:16px;color:#667085"> / 10</small></div>
-      <div style="font-size:13px;color:#475467">Đúng ${String(res.score).replace('.', ',')}/${res.max} câu chấm tự động${res.essay ? ` · ${res.essay} câu tự luận chờ giáo viên chấm` : ''}${res.late ? ' · <b style="color:#b91c1c">nộp trễ</b>' : ''}</div>`}</div>
+      <div style="font-size:13px;color:#475467">Đúng ${String(res.score).replace('.', ',')}/${res.max} câu chấm tự động${res.late ? ' · <b style="color:#b91c1c">nộp trễ</b>' : ''}</div>${res.essay_pending || res.essay ? '<div class="es-pend">✎ Phần tự luận đang chờ giáo viên chấm</div>' : ''}`}</div>
       ${res.bonus ? bonusHTML(res.bonus) : ''}
       <div>${rv}</div><div class="lb-row" style="margin-top:12px"><button class="btn btn-blue" id="cl">Đóng</button></div></div>`;
     b.closest('.lb-overlay').scrollTop = 0;
@@ -3490,16 +3900,19 @@ function runExam(data, o) {
     };
     const away = on => b.classList.toggle('proc-away', on);   // làm mờ đề khi rời trang (ảnh chụp / ảnh xem trước ứng dụng không thấy rõ đề)
     let leftAt = 0, blurAt = 0, blurT = null;
+    let pickHidden = false;
     document.addEventListener('visibilitychange', () => {
+      if (document.hidden && picking()) { pickHidden = true; return; }
+      if (!document.hidden && pickHidden) { pickHidden = false; if (!picking()) report('hidden', null, true); pickEnd(); return; }
       if (document.hidden) { clearTimeout(blurT); if (blurAt) { blurAt = 0; } leftAt = Date.now(); away(true); report('hidden', null, true); }
       else if (leftAt) { report('return', Math.round((Date.now() - leftAt) / 1000)); leftAt = 0; away(false); }
     }, sig);
     window.addEventListener('blur', () => {
-      if (document.hidden || P.dialog) return;
+      if (document.hidden || P.dialog || picking()) return;
       away(true);
       blurT = setTimeout(() => { if (!document.hidden && !P.dialog && !document.hasFocus()) { blurAt = Date.now(); report('blur'); } }, 700);
     }, sig);
-    window.addEventListener('focus', () => { clearTimeout(blurT); away(false); if (blurAt) { report('return', Math.round((Date.now() - blurAt) / 1000)); blurAt = 0; } }, sig);
+    window.addEventListener('focus', () => { if (pickAt) pickEnd(); clearTimeout(blurT); away(false); if (blurAt) { report('return', Math.round((Date.now() - blurAt) / 1000)); blurAt = 0; } }, sig);
     document.addEventListener('keyup', e => { if (e.key === 'PrintScreen') { report('print'); try { navigator.clipboard.writeText(''); } catch (er) { /* bỏ qua */ } } }, sig);
     document.addEventListener('keydown', e => { if (e.metaKey && e.shiftKey && ['3', '4', '5', 's', 'S'].includes(e.key)) report('print'); }, sig);
     b.addEventListener('copy', e => { e.preventDefault(); report('copy'); }, sig);
@@ -3514,7 +3927,7 @@ function runExam(data, o) {
     const fs = $('#pfs', b);
     if (fs) {
       fs.onclick = () => document.documentElement.requestFullscreen().then(() => { fs.hidden = true; }).catch(() => toast('Trình duyệt không cho bật toàn màn hình'));
-      document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !sent) { fs.hidden = false; if (!document.hidden && document.hasFocus()) report('fullscreen'); } }, sig);
+      document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && !sent) { fs.hidden = false; if (!document.hidden && document.hasFocus() && !picking()) report('fullscreen'); } }, sig);
     }
     upd();
   }
@@ -3621,8 +4034,8 @@ const LBPhoto = (() => {
     const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(im, 0, 0, cv.width, cv.height);
     return cv.toDataURL('image/jpeg', q);
   };
-  const compress = async f => {
-    const im = await loadImg(f); let side = 1800, q = 0.82, d = shrink(im, side, q);
+  const compress = async (f, max) => {
+    const im = await loadImg(f); let side = max || 1800, q = 0.82, d = shrink(im, side, q);
     for (let n = 0; n < 6 && d.length > MAXB; n++) { q = Math.max(0.5, q - 0.08); side = Math.round(side * 0.85); d = shrink(im, side, q); }
     return d;
   };
@@ -3704,13 +4117,13 @@ const LBPhoto = (() => {
       throw new Error(/[ăâêôơưđàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/i.test(e.message) ? e.message : 'Không nhận dạng được chữ trên trang ảnh: ' + (e.message || 'lỗi không rõ'));
     } finally { clearTimeout(to); }
   };
-  return {pick, upload, editor, zoom, src, ocrLines};
+  return {pick, upload, editor, zoom, src, ocrLines, compress};
 })();
 window.LBPhoto = LBPhoto;
 
 /* ---------- Xuất cho các trang khác (manage.js, student.js) ---------- */
 window.LBX = {srcLink, printExam, printExams, openScan, downloadExam, examHTML, qBody, ansText, esc, isTfg, imgq, runExam, reviewHTML, solBody,
-  varPickerHTML, bindVarPicker, balancedPick};
+  varPickerHTML, bindVarPicker, balancedPick, essayAnswerHTML};
 window.LBLib = {form: libForm, toLocal: libLocal};
 
 /* ---------- Xuất API import cho trang khác (tab “Cào đề” ở manage.html) ---------- */
@@ -3725,7 +4138,7 @@ window.LBImport = {
     const used = new Set((S.bank || []).filter(q => q.examId && q.examCat === cat && q.subject === labels.subject && q.grade === labels.grade).map(q => q.examNo));
     const byName = new Map();
     files.forEach(f => { let no = 1; while (used.has(no)) no++; used.add(no); byName.set(f.name, {no, name: String(names[f.name] || f.name.replace(/\.[^.]+$/, '')).slice(0, 60)}); });
-    PARSE_PAIRED = 'auto';
+    PARSE_PAIRED = 'auto'; PARSE_TYPE = 'auto';
     const res = await importSmart(files, labels, true, null, {cat, byName}, !!opt.ai, false, {quiet: true});
     await flushBank();
     return res;

@@ -1441,19 +1441,33 @@ function bindFixAnswer(root, qs, curOf, url, after) {
 async function viewSubmission(id, onSaved) {
   const s = await api.get('/api/submissions/' + id), X = window.LBX;
   const given = (q, g) => g == null || g === '' ? '<i>(bỏ trống)</i>' : Array.isArray(g) ? g.map((v, i) => 'abcd'[i] + ':' + (v === 0 ? 'Đ' : v === 1 ? 'S' : '?')).join(' ') : q.t === 'essay' || q.t === 'short' ? esc(g) : (q.opts && q.opts.length === 2 ? q.opts[g] : 'ABCD'[g]);
-  const manualN = s.details.filter(d => d.score == null).length;
-  const m = modal(`<h2>Bài làm của ${esc(s.student)} · ${esc(s.code)}</h2><p style="font-size:12px;color:#667085" id="sscore">${s.spent_sec != null ? `⏱ Làm trong <b>${fmtDur(s.spent_sec)}</b> (${s.sec_per_q} giây/câu)${s.fast ? ' <span class="pill bad">⚠ Quá nhanh — nghi khoanh bừa</span>' : ''} · ` : ''}Điểm: <b>${fmtScore(s.score)}/${s.max}</b> câu${manualN ? ` · ${manualN} câu cần giáo viên chấm tay (mỗi câu tối đa 1 điểm)` : ''}</p>${s.proctor && (s.proctor.n || s.proctor.ev.length) ? `<details style="margin:0 0 8px"><summary style="cursor:pointer;font-size:12px;color:#b91c1c"><b>🛡 Giám sát: ${s.proctor.n} lần vi phạm</b>${s.proctor.auto ? ' · bị tự nộp' : ''} — bấm để xem</summary>${procHTML(s.proctor, s.proctor_labels)}</details>` : ''}<div style="max-height:60vh;overflow:auto">
+  const manualN = s.details.filter(d => d.score == null && !(d.auto && d.auto.all)).length, anyGrade = s.details.some(d => d.score == null);
+  const num4 = x => Math.round(x * 10000) / 10000;
+  const m = modal(`<h2>Bài làm của ${esc(s.student)} · ${esc(s.code)}</h2><p style="font-size:12px;color:#667085" id="sscore">${s.spent_sec != null ? `⏱ Làm trong <b>${fmtDur(s.spent_sec)}</b> (${s.sec_per_q} giây/câu)${s.fast ? ' <span class="pill bad">⚠ Quá nhanh — nghi khoanh bừa</span>' : ''} · ` : ''}Điểm: <b>${fmtScore(s.score)}/${fmtScore(s.max)}</b> ${s.points ? 'điểm' : 'câu'}${manualN ? ` · ${manualN} câu cần giáo viên chấm tay (${s.points ? 'theo thang điểm của từng câu' : 'mỗi câu tối đa 1 điểm'})` : ''}</p>${s.proctor && (s.proctor.n || s.proctor.ev.length) ? `<details style="margin:0 0 8px"><summary style="cursor:pointer;font-size:12px;color:#b91c1c"><b>🛡 Giám sát: ${s.proctor.n} lần vi phạm</b>${s.proctor.auto ? ' · bị tự nộp' : ''} — bấm để xem</summary>${procHTML(s.proctor, s.proctor_labels)}</details>` : ''}<div style="max-height:60vh;overflow:auto">
     ${s.questions.map((q, i) => { const d = s.details[i] || {}, ok = d.score, man = s.manual[i];
-      const grader = ok == null ? `<div style="margin-top:6px;font-size:12px">Điểm giáo viên chấm (0–1): <input type="number" min="0" max="1" step="0.25" data-g="${i}" value="${man == null ? '' : man}" style="width:80px;padding:5px;border:1px solid var(--line);border-radius:6px"></div>` : '';
-      return `<div class="q-item"><div class="qn">Câu ${i + 1}. ${X.qBody(q)} ${ok == null ? (man == null ? '<span class="pill warn">Chờ chấm</span>' : `<span class="pill ok">${fmtScore(man)} điểm</span>`) : ok === 1 ? '<span class="pill ok">Đúng</span>' : ok > 0 ? `<span class="pill warn">${ok} điểm</span>` : '<span class="pill bad">Sai</span>'}</div>
-      <div style="font-size:12px;white-space:pre-wrap">Học sinh trả lời: <b>${given(q, s.answers[i])}</b>${ok == null ? '' : ` · Đáp án: <b>${esc(X.ansText(q))}</b>`}</div>${grader}
+      const es = q.t === 'essay', pts = es && q.pts > 0 ? q.pts : 1, au = es ? d.auto : null;
+      // câu tự luận chấm theo điểm của câu (gửi về máy chủ dạng phân số); chưa chấm thì điền sẵn điểm máy chấm đáp số
+      const val = man != null ? num4(man * pts) : au ? num4(au.pts) : '';
+      const grader = ok == null ? `<div style="margin-top:6px;font-size:12px">Điểm giáo viên chấm (0–${fmtScore(pts)}${es && q.pts ? ' điểm' : ''}): <input type="number" min="0" max="${pts}" step="0.25" data-g="${i}" data-pts="${pts}" data-man="${man == null ? '' : 1}" data-auto="${au ? (au.all ? 'all' : 'part') : ''}" value="${val}" style="width:80px;padding:5px;border:1px solid var(--line);border-radius:6px">${au && man == null ? ` <small>Đã điền sẵn điểm máy chấm đáp số (${fmtScore(num4(au.pts))}/${fmtScore(num4(au.max))})${au.all ? '' : ' — hãy cộng thêm phần trình bày'}.</small>` : ''}</div>` : '';
+      const answer = es ? X.essayAnswerHTML(q, d, s.answers[i], {who: 'Học sinh trả lời', keys: Object.fromEntries((q.parts || []).filter(p => p.ans).map(p => [p.k, p.ans]))})
+        : `<div style="font-size:12px;white-space:pre-wrap">Học sinh trả lời: <b>${given(q, s.answers[i])}</b>${ok == null ? '' : ` · Đáp án: <b>${esc(X.ansText(q))}</b>`}</div>`;
+      return `<div class="q-item"><div class="qn">Câu ${i + 1}.${es && q.pts ? ` (${fmtScore(q.pts)} điểm)` : ''} ${X.qBody(q)} ${ok == null ? (man != null ? `<span class="pill ok">${fmtScore(num4(man * pts))} điểm</span>` : au && au.all ? `<span class="pill ok">Chấm tự động ${fmtScore(num4(au.pts))} điểm</span>` : '<span class="pill warn">Chờ chấm</span>') : ok === 1 ? '<span class="pill ok">Đúng</span>' : ok > 0 ? `<span class="pill warn">${ok} điểm</span>` : '<span class="pill bad">Sai</span>'}</div>
+      ${answer}${grader}
       ${X.srcLink ? `<div style="margin-top:6px;font-size:12px">${X.srcLink(q)}</div>` : ''}
       ${q.t === 'mcq' || q.t === 'tf' || q.t === 'short' ? `<div style="margin-top:6px"><button class="btn btn-outline sm" data-fix="${i}" title="Đáp án trong đề sai? Sửa luôn tại đây — hệ thống chấm lại các bài đã nộp">✎ Sửa đáp án</button></div><div data-fixbox="${i}" hidden></div>` : ''}
       ${q.solImg || q.sol ? `<details style="margin-top:6px;font-size:12px"><summary style="cursor:pointer;color:#166534;font-weight:700">📘 Lời giải chi tiết</summary><div class="sol" style="margin-top:4px">${X.solBody(q)}</div></details>` : ''}</div>`; }).join('')}</div>
-    ${manualN ? '<div class="lb-row" style="margin-top:12px"><button class="btn btn-blue" id="gsave">Lưu điểm chấm tay</button></div>' : ''}`, true);
+    ${anyGrade ? '<div class="lb-row" style="margin-top:12px"><button class="btn btn-blue" id="gsave">Lưu điểm chấm tay</button></div>' : ''}`, true);
   bindFixAnswer(m.b, s.questions, (i, q) => q.ans, `/api/submissions/${id}/fix-answer`, () => { m.close(); if (onSaved) onSaved(); viewSubmission(id, onSaved).catch(fail); });
+  $$('[data-g]', m.b).forEach(inp => inp.addEventListener('input', () => { inp.dataset.touched = '1'; }));
   const sv = $('#gsave', m.b); if (sv) sv.onclick = async () => {
-    const grades = {}; $$('[data-g]', m.b).forEach(inp => { grades[inp.dataset.g] = inp.value === '' ? null : Math.min(1, Math.max(0, +inp.value)); });
+    const grades = {}, prefilled = [];
+    $$('[data-g]', m.b).forEach(inp => {
+      const max = +inp.dataset.pts || 1, val = inp.value === '' ? null : Math.min(max, Math.max(0, +inp.value)) / max;
+      if (inp.dataset.auto && !inp.dataset.man && !inp.dataset.touched) { if (inp.dataset.auto === 'part') prefilled.push([inp.dataset.g, val]); return; }   // ý tự chấm hết: giữ điểm máy chấm
+      grades[inp.dataset.g] = val;
+    });
+    if (prefilled.length && confirm(`${prefilled.length} câu tự luận bạn chưa sửa điểm điền sẵn (mới gồm phần đáp số). Ghi luôn điểm đó làm điểm chấm?\nChọn “Hủy” để các câu này tiếp tục chờ chấm.`)) prefilled.forEach(([k, v]) => { grades[k] = v; });
+    if (!Object.keys(grades).length) return toast('Chưa có điểm nào cần lưu');
     try { const r = await api.post(`/api/submissions/${id}/grade`, {grades}); toast(`Đã lưu — điểm mới ${fmtScore(r.score10)}/10`); m.close(); if (onSaved) onSaved(); } catch (e) { fail(e); }
   };
 }
