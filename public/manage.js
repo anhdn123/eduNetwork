@@ -388,17 +388,18 @@ async function attStats(pane) {
   const r = await api.get(`/api/attendance/stats?month=${att.month}${att.scls ? '&class_id=' + att.scls : ''}`);
   const [y, m] = r.month.split('-').map(Number);
   const dayHead = [...Array(r.days)].map((_, i) => { const wd = (r.first_weekday + i) % 7; return `<th style="padding:4px 2px;text-align:center;font-size:10px;min-width:22px;${wd >= 5 ? 'color:#b45309' : ''}">${i + 1}<br><span style="font-weight:400">${WD_S[wd]}</span></th>`; }).join('');
-  const CELL = {P: ['✓', '#dcfce7', '#166534', 'Đi học (đã điểm danh)'], p: ['✓', '#f0fdf4', '#16a34a', 'Đi học (theo lịch)'], A: ['✗', '#fee2e2', '#b91c1c', 'Nghỉ'], x: ['–', '#f1f5f9', '#64748b', 'Có lịch nhưng không học'], '.': ['', '', '', ''], ' ': ['', '#fafafa', '', 'Chưa tới']};
-  const cell = ch => { const [t, bg, fg, tip] = CELL[ch] || CELL['.']; return `<td title="${tip}" style="padding:3px 2px;text-align:center;font-size:11px;font-weight:700;background:${bg};color:${fg};border:1px solid #f1f5f9">${t}</td>`; };
+  const CELL = {P: ['✓', '#dcfce7', '#166534', 'Đi học (đã điểm danh)'], p: ['✓', '#f0fdf4', '#16a34a', 'Đi học (theo lịch)'], A: ['✗', '#fee2e2', '#b91c1c', 'Nghỉ'], x: ['–', '#f1f5f9', '#64748b', 'Có lịch nhưng không học'], '.': ['', '', '', ''], ' ': ['', 'rgba(148,163,184,.08)', '', 'Chưa tới']};
+  const cell = (ch, i, s) => { const [t, bg, fg, tip] = CELL[ch] || CELL['.']; const ed = ch !== ' '; return `<td ${ed ? `class="att-ed" data-sid="${s.id}" data-day="${i + 1}" title="${tip ? tip + ' · ' : ''}Bấm để sửa"` : `title="${tip}"`} style="padding:3px 2px;text-align:center;font-size:11px;font-weight:700;background:${bg};color:${fg};border:1px solid #f1f5f9">${t}</td>`; };
   pane.innerHTML = `<div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
       <h2 style="margin:0;font-size:18px">📊 Thống kê đi học tháng ${String(m).padStart(2, '0')}/${y}</h2>
       <select id="as-m" style="margin-left:auto;padding:7px;border:1px solid var(--line);border-radius:8px">${months.map(x => `<option value="${x}" ${x === r.month ? 'selected' : ''}>Tháng ${x.slice(5)}/${x.slice(0, 4)}</option>`).join('')}</select>
       <select id="as-c" style="padding:7px;border:1px solid var(--line);border-radius:8px"><option value="">Tất cả lớp</option>${r.classes.map(c => `<option value="${c.id}" ${+att.scls === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <button class="btn btn-outline sm" id="as-csv">⬇ Tải CSV</button><button class="btn btn-outline sm" id="as-print">🖨 In bảng học phí</button></div>
     <p style="font-size:12px;color:#667085;margin:0 0 8px">Tính đến hết ngày ${dmy(r.today < r.month + '-' + String(r.days).padStart(2, '0') ? r.today : r.month + '-' + String(r.days).padStart(2, '0'))}. Thành tiền = số buổi đi học × học phí mỗi buổi của lớp (theo lịch đang áp dụng ngày đó). ${r.students.length} học sinh · tổng <b style="color:#2a2b86">${vnd(r.total)}</b> · phạt muộn <b style="color:#b91c1c">−${pts(r.total_late_fine)}</b> · phạt vi phạm <b style="color:#b91c1c">−${pts(r.total_disc_fine)}</b> · phạt không làm bài <b style="color:#b91c1c">−${pts(r.total_missed_fine)}</b> · thưởng <b style="color:#166534">+${pts(r.total_reward)}</b> điểm. Điểm ròng = thưởng bài kiểm tra + thưởng luyện tập − phạt đi muộn − phạt vi phạm trong buổi − phạt bài quá hạn không làm (quy tắc đặt ở tab “Phạt đi muộn · Thưởng điểm”).</p>
+    <div class="lb-note" style="margin:0 0 8px">✏️ <b>Bấm vào ô của một ngày</b> để sửa: Đi học, Nghỉ hoặc Không học. Học sinh <b>vào lớp giữa tháng</b>: bấm vào ngày cuối cùng em chưa học rồi chọn <b>“Chưa vào học từ đầu tháng đến ngày này”</b>, các buổi trước đó sẽ không bị tính tiền.</div>
     <div style="font-size:11px;color:#475467;margin-bottom:8px;display:flex;gap:12px;flex-wrap:wrap">${['P', 'p', 'A', 'x'].map(k => `<span><span style="display:inline-block;width:18px;text-align:center;background:${CELL[k][1]};color:${CELL[k][2]};font-weight:700;border-radius:3px">${CELL[k][0]}</span> ${CELL[k][3]}</span>`).join('')}</div>
     ${r.students.length ? `<div style="max-height:64vh;overflow:auto"><table class="tbl" style="font-size:12px"><tr><th style="position:sticky;left:0;background:#fff;z-index:1">Học sinh</th><th>Lớp</th>${dayHead}<th style="text-align:center">Có lịch</th><th style="text-align:center">Đi học</th><th style="text-align:center">Nghỉ</th><th style="text-align:right">Thành tiền</th><th style="text-align:center" title="Tổng số phút đi muộn trong tháng">Phút muộn</th><th style="text-align:right">Phạt muộn</th><th style="text-align:center" title="Số lần mất trật tự · dùng điện thoại · ăn quà vặt trong tháng">Vi phạm (lần)</th><th style="text-align:right">Phạt vi phạm</th><th style="text-align:right" title="Bài được giao đã quá hạn nộp mà chưa nộp">Phạt không làm bài</th><th style="text-align:right">Thưởng bài KT</th><th style="text-align:right">Thưởng luyện tập</th><th style="text-align:right" title="Thưởng bài kiểm tra + thưởng luyện tập − phạt đi muộn − phạt không làm bài">Điểm ròng</th></tr>
-      ${r.students.map(s => `<tr><td style="position:sticky;left:0;background:#fff;white-space:nowrap" ${s.notes.length ? `title="${esc(s.notes.join('\n'))}"` : ''}><b>${esc(s.name)}</b>${s.notes.length ? ' <small style="color:#b91c1c">ⓘ</small>' : ''}</td><td>${esc(s.class_name)}</td>${[...s.marks].map(cell).join('')}
+      ${r.students.map(s => `<tr><td style="position:sticky;left:0;background:#fff;white-space:nowrap" ${s.notes.length ? `title="${esc(s.notes.join('\n'))}"` : ''}><b>${esc(s.name)}</b>${s.notes.length ? ' <small style="color:#b91c1c">ⓘ</small>' : ''}</td><td>${esc(s.class_name)}</td>${[...s.marks].map((ch, i) => cell(ch, i, s)).join('')}
         <td style="text-align:center">${s.planned}</td><td style="text-align:center"><b style="color:#166534">${s.present}</b></td><td style="text-align:center">${s.absent ? `<b style="color:#b91c1c">${s.absent}</b>` : 0}</td><td style="text-align:right;white-space:nowrap"><b>${vnd(s.amount)}</b></td>
         <td style="text-align:center">${s.late_min ? `<b style="color:#b45309">${s.late_min}</b>` : 0}</td><td style="text-align:right;color:#b91c1c;white-space:nowrap">${s.late_fine ? '−' + pts(s.late_fine) : 0}</td>
         <td style="text-align:center;white-space:nowrap" ${s.disc_times ? `title="${DISC.map(([k, l]) => l + ': ' + s.disc[k]).join(' · ')}"` : ''}>${s.disc_times ? `<b style="color:#b91c1c">${s.disc_times}</b> <small style="color:#667085">(${DISC.map(([k]) => s.disc[k]).join('·')})</small>` : 0}</td><td style="text-align:right;color:#b91c1c;white-space:nowrap">${s.disc_fine ? '−' + pts(s.disc_fine) : 0}</td>
@@ -407,6 +408,51 @@ async function attStats(pane) {
         <td style="text-align:right;color:#166534">${s.practice_bonus ? '+' + pts(s.practice_bonus) : 0}</td>
         <td style="text-align:right;white-space:nowrap"><b style="color:${s.net_points < 0 ? '#b91c1c' : '#2a2b86'}">${s.net_points > 0 ? '+' : s.net_points < 0 ? '−' : ''}${pts(Math.abs(s.net_points))}</b></td></tr>`).join('')}</table></div>`
       : '<div class="empty">Chưa có học sinh.</div>'}</div>`;
+  // sửa điểm danh ngay trên bảng: bấm ô → chọn trạng thái; ngày đã chốt thì hỏi mở lại, sửa xong chốt lại như cũ
+  const iso = d => `${r.month}-${String(d).padStart(2, '0')}`;
+  const setDays = async (s, days, status) => {
+    for (const d of days) {
+      const body = {date: iso(d), items: [{student_id: s.id, status}]};
+      try { await api.post('/api/attendance', body); }
+      catch (e) {
+        if (e.status !== 409 && !/đã chốt/.test(e.message)) throw e;
+        if (!setDays.reopen && !confirm(`Ngày ${dmy(iso(d))} đã chốt điểm danh cho lớp ${s.class_name}. Mở lại để sửa rồi chốt lại như cũ?`)) throw new Error('Đã hủy');
+        setDays.reopen = true;
+        await api.post('/api/attendance/close', {date: iso(d), class_id: s.class_id, closed: false});
+        await api.post('/api/attendance', body);
+        await api.post('/api/attendance/close', {date: iso(d), class_id: s.class_id, closed: true});
+      }
+    }
+  };
+  const menu = (td, s, day) => {
+    document.querySelectorAll('.att-menu').forEach(x => x.remove());
+    const ch = s.marks[day - 1], earlier = [...s.marks.slice(0, day)].map((c, i) => [c, i + 1]).filter(([c]) => c === 'p' || c === 'P' || c === 'A').map(([, d]) => d);
+    const box = document.createElement('div'); box.className = 'att-menu';
+    box.innerHTML = `<b>${esc(s.name)} · ${dmy(iso(day))}</b>
+      <button data-st="present">✓ Đi học</button><button data-st="absent">✗ Nghỉ</button><button data-st="none">– Không học (không tính tiền)</button>
+      ${earlier.length ? `<button data-st="join">⏮ Chưa vào học từ đầu tháng đến ngày này (${earlier.length} buổi → không tính)</button>` : ''}
+      ${ch === 'P' || ch === 'A' || ch === 'x' ? '<button data-st="auto">↺ Bỏ đánh dấu (theo lịch lớp)</button>' : ''}
+      <button data-st="close" class="att-menu-x">Đóng</button>`;
+    document.body.appendChild(box);
+    const rc = td.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+    box.style.left = Math.max(8, Math.min(rc.left / z, innerWidth / z - box.offsetWidth - 8)) + 'px';
+    const h = box.offsetHeight, below = rc.bottom / z + 4, above = rc.top / z - h - 4;   // dưới ô; không đủ chỗ thì lên trên ô để không che hàng đang sửa
+    box.style.top = Math.max(8, below + h <= innerHeight / z - 8 ? below : above >= 8 ? above : innerHeight / z - h - 8) + 'px';
+    box.onclick = async e => {
+      const b = e.target.closest('button'); if (!b) return;
+      const st = b.dataset.st; box.remove(); if (st === 'close') return;
+      setDays.reopen = false;
+      try {
+        if (st === 'join') await setDays(s, earlier, 'none'); else await setDays(s, [day], st);
+        toast(st === 'join' ? `Đã bỏ ${earlier.length} buổi trước khi ${s.name} vào học` : 'Đã lưu điểm danh');
+        const sc = pane.querySelector('[style*="max-height:64vh"]'), top = sc ? sc.scrollTop : 0, left = sc ? sc.scrollLeft : 0;
+        await attStats(pane);
+        const sc2 = pane.querySelector('[style*="max-height:64vh"]'); if (sc2) { sc2.scrollTop = top; sc2.scrollLeft = left; }
+      } catch (er) { if (er.message !== 'Đã hủy') fail(er); }
+    };
+    setTimeout(() => document.addEventListener('click', function off(e) { if (!box.contains(e.target)) { box.remove(); document.removeEventListener('click', off, true); } }, true), 0);
+  };
+  $$('.att-ed', pane).forEach(td => td.onclick = () => { const s = r.students.find(x => x.id === +td.dataset.sid); if (s) menu(td, s, +td.dataset.day); });
   $('#as-m', pane).onchange = e => { att.month = e.target.value; attStats(pane).catch(fail); };
   $('#as-c', pane).onchange = e => { att.scls = e.target.value; attStats(pane).catch(fail); };
   const fee = s => (r.classes.find(c => c.id === s.class_id) || {}).fee || 0;

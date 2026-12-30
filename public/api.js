@@ -53,9 +53,9 @@ const csvCell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
 
 /* ---------- điều hướng & tài khoản ---------- */
 const NAV = {
-  teacher: [['index.html', 'Bảng tin'], ['teachers.html', 'Giáo viên'], ['manage.html', 'Lớp & học sinh'], ['teacher-builder.html', 'AI Copilot'], ['about.html', 'Về dự án']],
-  student: [['index.html', 'Bảng tin'], ['students.html', 'Bài của tôi'], ['teachers.html', 'Giáo viên'], ['about.html', 'Về dự án']],
-  parent: [['index.html', 'Bảng tin'], ['parents.html', 'Con của tôi'], ['teachers.html', 'Giáo viên'], ['about.html', 'Về dự án']]
+  teacher: [['index.html', 'Bảng tin', '📰'], ['teachers.html', 'Giáo viên', '👩‍🏫'], ['manage.html', 'Lớp & học sinh', '🏫'], ['teacher-builder.html', 'AI Copilot', '✨'], ['about.html', 'Về dự án', 'ℹ️']],
+  student: [['index.html', 'Bảng tin', '📰'], ['students.html', 'Bài của tôi', '📝'], ['teachers.html', 'Giáo viên', '👩‍🏫'], ['about.html', 'Về dự án', 'ℹ️']],
+  parent: [['index.html', 'Bảng tin', '📰'], ['parents.html', 'Con của tôi', '👪'], ['teachers.html', 'Giáo viên', '👩‍🏫'], ['about.html', 'Về dự án', 'ℹ️']]
 };
 function changePasswordModal(forced) {
   const m = modal(`<h2>${forced ? 'Đặt mật khẩu mới' : 'Đổi mật khẩu'}</h2>${forced ? '<p style="font-size:12px;color:#667085">Đây là lần đầu bạn đăng nhập bằng mật khẩu được cấp. Hãy đặt mật khẩu riêng (tối thiểu 8 ký tự).</p>' : ''}
@@ -77,7 +77,7 @@ async function logout() { try { await api.post('/api/logout'); } catch (e) { /* 
 function renderHeader(me) {
   const nav = $('.nav'), act = $('.header-actions');
   const page = location.pathname.split('/').pop() || 'index.html';
-  if (nav) nav.innerHTML = (NAV[me.role === 'admin' ? 'teacher' : me.role] || []).map(([h, t]) => `<a href="${h}" class="${h === page ? 'active' : ''}">${t}</a>`).join('');
+  if (nav) nav.innerHTML = (NAV[me.role === 'admin' ? 'teacher' : me.role] || []).map(([h, t, ic]) => `<a href="${h}" class="${h === page ? 'active' : ''}"><span class="nav-ic" aria-hidden="true">${ic}</span><span class="nav-t">${t}</span></a>`).join('');
   // ô tìm kiếm chung: ở Bảng tin lọc ngay bài viết, ở trang khác thì chuyển về Bảng tin kèm từ khóa
   if (nav && !$('#hdr-q')) {
     nav.insertAdjacentHTML('afterend', `<form class="hdr-search" id="hdr-q" role="search"><span class="hs-ic">⌕</span><input type="search" placeholder="Tìm bài viết, tài liệu, thẻ..." autocomplete="off" value="${esc(page === 'index.html' ? (new URLSearchParams(location.search).get('q') || '') : '')}"></form>`);

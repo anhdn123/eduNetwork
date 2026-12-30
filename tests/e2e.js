@@ -591,6 +591,43 @@ process.on('exit', cleanup);
     await waitFor("document.querySelector('[data-disc=noisy]') && !document.querySelector('[data-disc=noisy]').__old && document.querySelector('[data-disc=noisy]').value === '2'", 10, 'số lần vi phạm được lưu');
     check('điểm danh: 3 cột Mất trật tự · Dùng điện thoại · Ăn quà vặt, nhập số lần được lưu', /mất trật tự/i.test(heads) && /dùng điện thoại/i.test(heads) && /ăn quà vặt/i.test(heads), heads);
     check('tick chuyên đề luyện tập: danh sách không bị vẽ lại, bộ đếm và “chọn tất cả” cập nhật', tk.same && tk.a1 === tk.a0 + 1 && tk.n1 === tk.a1 && tk.all1 === (tk.a1 === tk.tot) && tk.a2 === 0 && tk.n2 === 0 && tk.a3 === tk.tot && tk.n3 === tk.tot, JSON.stringify(tk));
+    // 6-hp. bảng học phí: bấm ô ngày để sửa điểm danh; học sinh vào giữa tháng; ngày đã chốt thì mở lại, sửa, chốt lại
+    {
+      const hpCls = (await api('get', '/api/classes')).classes[0];
+      let st0 = await api('get', '/api/attendance/stats?month=' + (await ev('new Date(Date.now()+7*3600e3).toISOString().slice(0,7)')) + '&class_id=' + hpCls.id);
+      const today = st0.today, D = +today.slice(8, 10), month = today.slice(0, 7), iso = d => `${month}-${String(d).padStart(2, '0')}`;
+      await api('post', `/api/classes/${hpCls.id}/schedule`, {days: {0: '18:00', 1: '18:00', 2: '18:00', 3: '18:00', 4: '18:00', 5: '18:00', 6: '18:00'}, fee: 100000, from: iso(1)});
+      const stat = async () => (await api('get', `/api/attendance/stats?month=${month}&class_id=${hpCls.id}`)).students;
+      const sid = (await stat())[0].id, me = async () => (await stat()).find(x => x.id === sid);
+      await nav('manage.html'); await ev('window.confirm=()=>true');
+      await click('[data-tab=attend]'); await waitFor("document.querySelector('[data-asub=stats]')", 8, 'tab điểm danh');
+      await click('[data-asub=stats]'); await waitFor(`document.querySelector('.att-ed[data-sid="${sid}"]')`, 10, 'bảng học phí');
+      const pick = async (day, st) => {
+        await ev(`document.querySelector('.att-ed[data-sid="${sid}"][data-day="${day}"]').click()`);
+        await waitFor(`document.querySelector('.att-menu [data-st="${st}"]')`, 5, 'menu sửa ô');
+        await ev(`document.querySelector('.att-menu [data-st="${st}"]').click()`);
+        await waitFor("!document.querySelector('.att-menu')", 5); await sleep(1200);
+      };
+      const b0 = await me();
+      check('bảng học phí: học sinh có lịch cả tháng được tính đi học theo lịch', b0.present === D && b0.amount === D * 100000, JSON.stringify([b0.marks, b0.present, b0.amount]));
+      await pick(D, 'absent');
+      const b1 = await me();
+      check('bấm ô hôm nay → Nghỉ: ô thành ✗, bớt 1 buổi tiền', b1.marks[D - 1] === 'A' && b1.absent === 1 && b1.amount === (D - 1) * 100000, JSON.stringify([b1.marks, b1.amount]));
+      if (D >= 3) {
+        await pick(2, 'join');
+        const b2 = await me();
+        check('“Chưa vào học từ đầu tháng đến ngày này”: 2 buổi đầu thành – và không tính tiền', b2.marks.slice(0, 2) === 'xx' && b2.amount === (D - 3) * 100000, JSON.stringify([b2.marks, b2.amount]));
+      }
+      await api('post', '/api/attendance/close', {date: iso(D), class_id: hpCls.id, closed: true});
+      await pick(D, 'present');
+      const b3 = await me(), cl = (await api('get', `/api/attendance?date=${iso(D)}&class_id=${hpCls.id}`)).classes.find(k => k.id === hpCls.id);
+      check('ngày đã chốt: mở lại, sửa thành Đi học rồi chốt lại', b3.marks[D - 1] === 'P' && cl.closed, JSON.stringify([b3.marks, cl.closed]));
+      await api('post', '/api/attendance/close', {date: iso(D), class_id: hpCls.id, closed: false});
+      const allIds = (await stat()).map(x => x.id);
+      for (let d = 1; d <= D; d++) await api('post', '/api/attendance', {date: iso(d), items: allIds.map(id => ({student_id: id, status: 'auto'}))});
+      await api('post', `/api/classes/${hpCls.id}/schedule`, {days: {}, fee: 0, from: iso(1)});
+    }
+
     // 7. câu tự luận: chụp ảnh bài làm + đáp số từng ý → giáo viên chấm theo điểm → học sinh xem lại
     await ev('document.querySelectorAll(".lb-overlay").forEach(e=>e.remove())');
     const esCls = (await api('get', '/api/classes')).classes[0].id;
