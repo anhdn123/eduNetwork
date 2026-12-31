@@ -3942,6 +3942,25 @@ def r_att_rules_student(c):
     return {"ok": True}
 
 
+@route("POST", "/api/tuition/paid", TEACHER_ROLES)
+def r_tuition_paid(c):
+    """Đánh dấu / bỏ đánh dấu học sinh đã đóng học phí của một tháng."""
+    month = need_month(c.body.get("month"))
+    _, studs = att_students(c.con, c.user)
+    sid = need_int(c.body, "student_id")
+    s = next((x for x in studs if x["id"] == sid), None)
+    if not s:
+        raise ApiError(404, "Không tìm thấy học sinh trong các lớp của bạn")
+    if c.body.get("paid"):
+        at = db.now()
+        c.con.execute("INSERT OR REPLACE INTO tuition_paid(student_id, month, paid_at, marked_by) VALUES(?,?,?,?)", (sid, month, at, c.user["id"]))
+    else:
+        at = None
+        c.con.execute("DELETE FROM tuition_paid WHERE student_id=? AND month=?", (sid, month))
+    audit(c.con, c.user["id"], "tuition_paid", f"{s['name']} · tháng {month}: {'đã đóng' if at else 'bỏ đánh dấu đã đóng'}")
+    return {"ok": True, "paid": at}
+
+
 @route("GET", "/api/attendance/stats", TEACHER_ROLES)
 def r_attendance_stats(c):
     month = need_month(c.query.get("month"))
@@ -3951,9 +3970,13 @@ def r_attendance_stats(c):
     last, today = datetime.date(y, m, ndays), today_vn()
     cls, studs = att_students(c.con, c.user, cid)
     sch = schedules(c.con, list(cls))
-    recs = {}
+    prev = f"{y - 1:04d}-12" if m == 1 else f"{y:04d}-{m - 1:02d}"
+    recs, paid = {}, {}
     if studs:
         q = ",".join("?" * len(studs))
+        for r in c.con.execute(f"SELECT student_id, month, paid_at FROM tuition_paid WHERE month IN (?,?) AND student_id IN ({q})",
+                               [month, prev] + [s["id"] for s in studs]).fetchall():
+            paid[(r["student_id"], r["month"])] = r["paid_at"]
         for r in c.con.execute(f"SELECT student_id, date, status, note, late_min, noisy, phone, snack FROM attendance WHERE date BETWEEN ? AND ? AND student_id IN ({q})",
                                [first.isoformat(), last.isoformat()] + [s["id"] for s in studs]).fetchall():
             recs[(r["student_id"], r["date"])] = r
@@ -3999,9 +4022,10 @@ def r_attendance_stats(c):
                     "present": present, "absent": absent, "planned": planned, "amount": amount, "marks": "".join(marks), "notes": notes,
                     "late_min": late, "late_fine": fine, "tests": tests, "test_reward": test_pts, "practice_bonus": practice_pts,
                     "missed": missed, "missed_fine": missed_fine, "disc": disc, "disc_times": sum(disc.values()), "disc_fine": disc_fine,
-                    "net_points": test_pts + practice_pts - fine - missed_fine - disc_fine})
+                    "net_points": test_pts + practice_pts - fine - missed_fine - disc_fine,
+                    "paid": paid.get((s["id"], month)), "paid_prev": paid.get((s["id"], prev))})
     fees = {k: (sched_on(sch[k], min(today, last)) or (None, 0))[1] for k in cls}
-    return {"month": month, "days": ndays, "first_weekday": first.weekday(), "today": today.isoformat(),
+    return {"month": month, "prev_month": prev, "days": ndays, "first_weekday": first.weekday(), "today": today.isoformat(),
             "classes": [{"id": k["id"], "name": k["name"], "fee": fees[k["id"]]} for k in cls.values()], "students": out,
             "total": sum(x["amount"] for x in out), "total_late_fine": sum(x["late_fine"] for x in out), "total_missed_fine": sum(x["missed_fine"] for x in out), "total_disc_fine": sum(x["disc_fine"] for x in out),
             "total_reward": sum(x["test_reward"] + x["practice_bonus"] for x in out)}

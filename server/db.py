@@ -358,6 +358,13 @@ CREATE TABLE IF NOT EXISTS att_rules(           -- quy tắc phạt muộn / th�
   updated_at INTEGER NOT NULL,
   PRIMARY KEY(owner_id, month)
 );
+CREATE TABLE IF NOT EXISTS tuition_paid(        -- giáo viên đánh dấu học sinh đã đóng học phí của một tháng
+  student_id INTEGER NOT NULL,
+  month TEXT NOT NULL,
+  paid_at INTEGER NOT NULL,
+  marked_by INTEGER,
+  PRIMARY KEY(student_id, month)
+);
 CREATE TABLE IF NOT EXISTS student_reward(      -- mức điểm được thưởng riêng của từng học sinh (reward_min < 0 = dùng mức mặc định)
   student_id INTEGER NOT NULL,
   month TEXT NOT NULL,

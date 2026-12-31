@@ -2059,6 +2059,29 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((r4["affected"]["bank"], r4["affected"]["exams"]), (0, 1))
         self.assertEqual(r4["score"], 2.25)                                                                           # q4 nay đáp án “y” → A chọn A (x) sai
 
+    def test_zz_tuition_paid(self):
+        """Tick đã đóng học phí theo tháng: hiện ở thống kê tháng này và cột tháng trước; giáo viên khác không đánh dấu được."""
+        lan, binh = self.C(), self.C()
+        lan.post("/api/login", {"username": "lan", "password": LAN_PW})
+        binh.post("/api/login", {"username": "binh", "password": self.__class__.binh_pw})
+        cid = lan.post("/api/classes", {"name": "HP1", "grade": "9"})[1]["id"]
+        accs = lan.post("/api/students/bulk", {"class_id": cid, "rows": ["Đóng Rồi", "Chưa Đóng"]})[1]["accounts"]
+        A, B = accs[0]["id"], accs[1]["id"]
+        st, r = lan.post("/api/tuition/paid", {"student_id": A, "month": "2026-12", "paid": True})
+        self.assertEqual(st, 200, r)
+        self.assertIsInstance(r["paid"], int)
+        self.assertEqual(lan.post("/api/tuition/paid", {"student_id": A, "month": "2026-11", "paid": True})[0], 200)
+        self.assertEqual(lan.post("/api/tuition/paid", {"student_id": B, "month": "2026-11", "paid": True})[0], 200)
+        self.assertEqual(lan.post("/api/tuition/paid", {"student_id": B, "month": "2026-11", "paid": False})[1]["paid"], None)   # bỏ đánh dấu
+        self.assertEqual(lan.post("/api/tuition/paid", {"student_id": A, "month": "12-2026", "paid": True})[0], 400)
+        self.assertEqual(binh.post("/api/tuition/paid", {"student_id": A, "month": "2026-12", "paid": True})[0], 404)   # không phải học sinh của mình
+        st, d = lan.get(f"/api/attendance/stats?month=2026-12&class_id={cid}")
+        self.assertEqual(d["prev_month"], "2026-11")
+        got = {x["id"]: (bool(x["paid"]), bool(x["paid_prev"])) for x in d["students"]}
+        self.assertEqual(got, {A: (True, True), B: (False, False)})
+        d1 = lan.get(f"/api/attendance/stats?month=2027-01&class_id={cid}")[1]   # sang tháng 1: tháng trước là 12/2026
+        self.assertEqual((d1["prev_month"], {x["id"]: bool(x["paid_prev"]) for x in d1["students"]}), ("2026-12", {A: True, B: False}))
+
     def test_zz_attendance_rules(self):
         """Học sinh mới tạo vẫn có lịch; phút đi muộn; chốt điểm danh; phạt muộn và thưởng điểm theo quy tắc từng tháng."""
         import datetime as dt

@@ -622,6 +622,14 @@ process.on('exit', cleanup);
       await pick(D, 'present');
       const b3 = await me(), cl = (await api('get', `/api/attendance?date=${iso(D)}&class_id=${hpCls.id}`)).classes.find(k => k.id === hpCls.id);
       check('ngày đã chốt: mở lại, sửa thành Đi học rồi chốt lại', b3.marks[D - 1] === 'P' && cl.closed, JSON.stringify([b3.marks, cl.closed]));
+      // tick “Đã đóng” tháng này và tháng trước ngay trên bảng
+      await ev(`document.querySelector('[data-pay=cur][data-sid="${sid}"]').click()`); await sleep(800);
+      await ev(`document.querySelector('[data-pay=prev][data-sid="${sid}"]').click()`); await sleep(800);
+      const pd = await me(), sum = await ev("(document.getElementById('pay-sum')||{}).innerText||''");
+      check('tick “Đã đóng” tháng này / tháng trước: lưu lên máy chủ, ô xanh, cập nhật dòng tổng', !!pd.paid && !!pd.paid_prev && await ev(`document.querySelector('[data-pay=cur][data-sid="${sid}"]').closest('td').classList.contains('on')`) && /1\/\d+ học sinh đã đóng/.test(sum), sum);
+      await ev(`document.querySelector('[data-pay=cur][data-sid="${sid}"]').click()`); await sleep(800);
+      check('bỏ tick “Đã đóng” tháng này', !(await me()).paid);
+      await api('post', '/api/tuition/paid', {student_id: sid, month: (await api('get', `/api/attendance/stats?month=${month}&class_id=${hpCls.id}`)).prev_month, paid: false});
       await api('post', '/api/attendance/close', {date: iso(D), class_id: hpCls.id, closed: false});
       const allIds = (await stat()).map(x => x.id);
       for (let d = 1; d <= D; d++) await api('post', '/api/attendance', {date: iso(d), items: allIds.map(id => ({student_id: id, status: 'auto'}))});

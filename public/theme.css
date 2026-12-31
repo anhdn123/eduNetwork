@@ -278,6 +278,13 @@ td.att-ed{cursor:pointer}td.att-ed:hover{outline:2px solid #2a2b86;outline-offse
 .att-menu button{text-align:left;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;cursor:pointer;color:#1e293b}
 .att-menu button:hover{background:#f1f2fc;border-color:#a5aaf0}
 .att-menu .att-menu-x{text-align:center;color:#667085}
+/* Bảng học phí: cột tick đã đóng tiền */
+.pay-h{text-align:center;font-size:11px;line-height:1.25;white-space:nowrap}
+td.pay-c{text-align:center;padding:2px 4px;background:#fff7ed;border:1px solid #f1f5f9}
+td.pay-c.on{background:#dcfce7}
+td.pay-c label{display:flex;align-items:center;justify-content:center;min-width:44px;min-height:32px;cursor:pointer}
+td.pay-c input{width:20px;height:20px;accent-color:#16a34a;cursor:pointer}
+.pay-sum{font-size:13px;margin:0 0 8px;padding:8px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;color:#14532d}
 /* Thanh gợi ý cài app (chỉ điện thoại, chưa cài) */
 #install-bar{position:fixed;left:10px;right:10px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:950;display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(16,35,63,.18);padding:10px 10px 10px 12px}
 #install-bar img{border-radius:10px;flex:none}
@@ -1359,6 +1366,9 @@ html[data-theme=dark] .about-v5 .last span,html[data-theme=dark] .profile-flow s
 :where(html[data-theme=dark]) .att-menu button{background:#171a2b;color:#c4cfe1}
 :where(html[data-theme=dark]) .att-menu button:hover{background:#151836}
 :where(html[data-theme=dark]) .att-menu .att-menu-x{color:#9ca0b1}
+:where(html[data-theme=dark]) td.pay-c{background:#372815;border-color:#324d67}
+:where(html[data-theme=dark]) td.pay-c.on{background:#173e25}
+:where(html[data-theme=dark]) .pay-sum{background:#15361f;color:#b0ecc8;border-color:#326744}
 :where(html[data-theme=dark]) #install-bar{background:#171a2b}
 :where(html[data-theme=dark]) #install-bar span{color:#9ca0b1}
 :where(html[data-theme=dark]) .proc-note{background:#373015;color:#efb18c;border-color:#675d32}
