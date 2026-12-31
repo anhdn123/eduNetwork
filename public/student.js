@@ -136,7 +136,7 @@ async function drawPractice() {
   try { [tp, hist] = await Promise.all([api.get('/api/practice/topics'), api.get('/api/practice')]); }
   catch (e) { host.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
   try { bn = await api.get('/api/bonus/me'); } catch (e) { /* không có điểm cộng thì bỏ qua khung này */ }
-  const G = tp.groups, R = tp.rules || {points: {mcq: 0.25, tf: 1, short: 1}, tf_steps: [0, 0.1, 0.25, 0.5, 1], minutes: {mcq: 2, tf: 7, short: 8}}, fmtM = m => m.slice(5) + '/' + m.slice(0, 4), cfg = bn && bn.config;
+  const G = tp.groups, R = tp.rules || {points: {mcq: 0.25, tf: 1, short: 0.5}, tf_steps: [0, 0.1, 0.25, 0.5, 1], minutes: {mcq: 2, tf: 7, short: 8}}, fmtM = m => m.slice(5) + '/' + m.slice(0, 4), cfg = bn && bn.config;
   const rule = cfg ? ['mcq', 'tf', 'short'].filter(t => cfg[t] > 0).map(t => `${TYPE_VN[t]} <b>+${cfg[t]}</b>`).join(' · ') : '';
   const prev = bn ? bn.history.filter(h => h.month !== bn.month).slice(0, 3) : [];
   host.innerHTML = (bn ? `<div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:14px;background:linear-gradient(90deg,#fffbeb,#fff)">

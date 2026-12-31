@@ -6,7 +6,10 @@ TFG_SCORE = [0, 0.1, 0.25, 0.5, 1]   # đúng 0/1/2/3/4 ý của câu đúng-sai
 # ---- Tự luyện tập: điểm và thời gian theo từng dạng câu ----
 # Điểm tối đa mỗi câu: trắc nghiệm 4 phương án 0,25; đúng/sai 1 (đúng 1 ý 0,1 · 2 ý 0,25 · 3 ý 0,5 · 4 ý 1); trả lời ngắn 1.
 # Thời gian làm mỗi câu (phút): trắc nghiệm 2, đúng/sai 7, trả lời ngắn 8.
-PRACTICE_POINTS = {"mcq": 0.25, "tf": 1.0, "short": 1.0}
+PRACTICE_POINTS = {"mcq": 0.25, "tf": 1.0, "short": 0.5}
+# Biểu điểm theo dạng câu cho bài giao / kho đề (giống tự luyện): áp dụng khi đề trộn từ 2 dạng chấm tự động trở lên
+# và câu không có điểm riêng (pts). Đề chỉ một dạng câu giữ cách tính "mỗi câu như nhau" (thang 10 không đổi).
+TYPE_POINTS = PRACTICE_POINTS
 PRACTICE_MINUTES = {"mcq": 2, "tf": 7, "short": 8}
 LEVELS = (1, 2, 3, 4)   # 1 nhận biết · 2 thông hiểu · 3 vận dụng · 4 vận dụng cao
 
@@ -62,9 +65,14 @@ def weight(q: dict) -> float:
     return v if valid_pts(v) else 1
 
 
+def type_scaled(questions: list) -> bool:
+    """Đề có từ 2 dạng câu chấm tự động (trắc nghiệm, đúng/sai, trả lời ngắn) → chấm theo biểu điểm từng dạng (TYPE_POINTS)."""
+    return len({practice_type(q) for q in questions if practice_type(q) in TYPE_POINTS}) >= 2
+
+
 def is_weighted(questions: list) -> bool:
-    """Đề tính điểm thật (có thang điểm hoặc có ý tự luận chấm tự động) → giao diện hiện điểm chứ không phải số câu đúng."""
-    return any(valid_pts(q.get("pts")) or any(p["ans"] for p in essay_parts(q)) for q in questions)
+    """Đề tính điểm thật (có thang điểm, có ý tự luận chấm tự động, hoặc trộn nhiều dạng câu) → giao diện hiện điểm chứ không phải số câu đúng."""
+    return type_scaled(questions) or any(valid_pts(q.get("pts")) or any(p["ans"] for p in essay_parts(q)) for q in questions)
 
 
 def essay_parts(q: dict) -> list:
@@ -152,12 +160,14 @@ def grade_question(q: dict, given):
 
 def grade(questions: list, answers: list, reveal: bool):
     """Chấm cả đề. Trả về (điểm, điểm tối đa, chi tiết từng câu)."""
-    details = []
+    details, scaled = [], type_scaled(questions)
     for i, q in enumerate(questions):
         given = answers[i] if i < len(answers) else None
         d = {"i": i, "t": q.get("t"), "score": grade_question(q, given), "given": given}
         if valid_pts(q.get("pts")):
             d["w"] = q["pts"]
+        elif scaled and practice_type(q) in TYPE_POINTS:
+            d["w"] = TYPE_POINTS[practice_type(q)]
         auto = grade_essay_auto(q, given)
         if auto:
             d["auto"] = auto

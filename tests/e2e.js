@@ -479,7 +479,7 @@ process.on('exit', cleanup);
     check('học sinh thấy chuyên đề giáo viên đã mở (chỉ 1 chuyên đề)', (await ev("document.querySelectorAll('[data-g]').length")) === 1);
     await ev("document.querySelector('[data-g]').click()");
     for (const t of ['mcq', 'tf', 'short']) for (const lv of [1, 2, 3]) await setv(`[data-m="${t}:${lv}"]`, (lv === 2 && t === 'mcq') ? '4' : (lv === 2 ? '1' : '0'));   // câu chưa gắn mức = thông hiểu
-    check('hiện tổng điểm tối đa và thời gian tự tính', /Tổng 6 câu · điểm tối đa 3 · thời gian 23 phút/.test(await ev("document.querySelector('#psum').innerText")), await ev("document.querySelector('#psum').innerText"));
+    check('hiện tổng điểm tối đa và thời gian tự tính', /Tổng 6 câu · điểm tối đa 2,5 · thời gian 23 phút/.test(await ev("document.querySelector('#psum').innerText")), await ev("document.querySelector('#psum').innerText"));
     await shot('e2e_practice_setup');
     await click('#pstart');
     await waitFor("document.querySelector('.q-item')", 10, 'đề luyện tập hiện ra');

@@ -308,14 +308,14 @@ class ApiTest(unittest.TestCase):
         lvs = sorted((q["t"], q["lv"]) for q in r["questions"])
         self.assertEqual(lvs, [("mcq", 1), ("mcq", 1), ("mcq", 2), ("short", 2), ("tf", 3)])
         self.assertEqual(r["duration_min"], 3 * 2 + 7 + 8)                                              # 21 phút, do server tính
-        self.assertEqual((r["remaining"], r["max_points"]), (21 * 60, round(3 * 0.25 + 1 + 1, 2)))
+        self.assertEqual((r["remaining"], r["max_points"]), (21 * 60, round(3 * 0.25 + 1 + 0.5, 2)))
         # không lộ đáp án; học sinh không thể ép giờ làm bài bằng cách gửi duration_min
         self.assertNotIn('"ans"', json.dumps(r["questions"]))
         st, r2 = an.post("/api/practice/start", {"groups": [key], "matrix": {"mcq": {"1": 1}}, "duration_min": 1})
         self.assertEqual((st, r2["duration_min"]), (200, 2))
         an.post(f"/api/practice/{r2['id']}/submit", {"answers": [0]})
 
-        # chấm: TN đúng 2/3 (0,5), Đ/S đúng 2 ý (0,25), TLN đúng (1) → 1,75 / 2,75
+        # chấm: TN đúng 2/3 (0,5), Đ/S đúng 2 ý (0,25), TLN đúng (0,5) → 1,25 / 2,25
         ans, n_mcq = [], 0
         for q in r["questions"]:
             if q["t"] == "tf":
@@ -328,14 +328,14 @@ class ApiTest(unittest.TestCase):
                 n_mcq += 1
         st, res = an.post(f"/api/practice/{r['id']}/submit", {"answers": ans})
         self.assertEqual(st, 200)
-        self.assertEqual((res["score"], res["max"], res["points"]), (1.75, 2.75, True))
-        self.assertEqual(res["score10"], round(1.75 / 2.75 * 10, 2))
-        self.assertEqual(sorted(d["pts"] for d in res["details"]), [0, 0.25, 0.25, 0.25, 1])
-        self.assertEqual(sorted(d["max_pts"] for d in res["details"]), [0.25, 0.25, 0.25, 1, 1])
+        self.assertEqual((res["score"], res["max"], res["points"]), (1.25, 2.25, True))   # TN 2 × 0,25 + Đ/S 2 ý 0,25 + TLN 0,5
+        self.assertEqual(res["score10"], round(1.25 / 2.25 * 10, 2))
+        self.assertEqual(sorted(d["pts"] for d in res["details"]), [0, 0.25, 0.25, 0.25, 0.5])
+        self.assertEqual(sorted(d["max_pts"] for d in res["details"]), [0.25, 0.25, 0.25, 0.5, 1])
         self.assertFalse(res["overtime"])
         # lịch sử có điểm thật và thời gian
         h = [x for x in an.get("/api/practice")[1]["sessions"] if x["id"] == r["id"]][0]
-        self.assertEqual((h["points"], h["score"], h["max"], h["duration_min"]), (True, 1.75, 2.75, 21))
+        self.assertEqual((h["points"], h["score"], h["max"], h["duration_min"]), (True, 1.25, 2.25, 21))
         self.assertGreaterEqual(h["spent_sec"], 0)
         # vận dụng cao (mức 4); mức > 4 trong ngân hàng cũng gộp vào mức 4
         st, r4 = an.post("/api/practice/start", {"groups": [key], "matrix": {"mcq": {"4": 2}}})
@@ -362,6 +362,25 @@ class ApiTest(unittest.TestCase):
         self.assertIn("nhận biết", r3["note"])
         self.assertEqual(an.post("/api/practice/start", {"groups": [key], "matrix": {}})[0], 400)       # phải chọn ít nhất 1 câu
         self.assertEqual(an.post("/api/practice/start", {"groups": [key], "matrix": {"mcq": {"1": 99}}})[0], 400)   # tối đa 50 câu mỗi ô
+
+    def test_exam_scale_by_type(self):
+        """Biểu điểm theo dạng câu cho đề trộn: TN 0,25 · Đ/S tối đa 1 · TLN 0,5; đề một dạng giữ “mỗi câu như nhau”."""
+        from server import grading
+        qs = ([{"t": "mcq", "opts": ["a", "b", "c", "d"], "ans": 0} for _ in range(12)]
+              + [{"t": "tf", "sts": ["a", "b", "c", "d"], "ans": [0, 1, 0, 1]} for _ in range(4)]
+              + [{"t": "short", "ans": "2,5"} for _ in range(6)])
+        only_mcq = [0] * 12 + [None] * 10
+        sc, mx, _ = grading.grade(qs, only_mcq, reveal=False)
+        self.assertEqual((sc, mx, app.score10(sc, mx), grading.is_weighted(qs)), (3, 10, 3.0, True))   # đúng hết 12 câu TN = 3 điểm / 10
+        full = [0] * 12 + [[0, 1, 0, 1]] * 4 + ["2.5"] * 6
+        self.assertEqual(grading.grade(qs, full, reveal=False)[:2], (10, 10))
+        three = [0] * 12 + [[0, 1, 0, 0]] * 4 + [None] * 6            # Đ/S đúng 3 ý = 0,5 mỗi câu
+        self.assertEqual(grading.grade(qs, three, reveal=False)[0], 5)
+        # câu có điểm riêng (pts) vẫn theo điểm riêng
+        self.assertEqual(grading.grade([{**qs[0], "pts": 1}, qs[12]], [0, None], reveal=False)[:2], (1, 2))
+        # đề chỉ trắc nghiệm: không đổi cách tính cũ (số câu đúng)
+        mcq = qs[:12]
+        self.assertEqual((grading.grade(mcq, [0] * 6 + [1] * 6, reveal=False)[:2], grading.is_weighted(mcq)), ((6, 12), False))
 
     def test_practice(self):
         """Học sinh tự luyện tập (chạy sau test_full_flow: dùng lớp 9A1 của cô Lan và học sinh an.nv)."""
@@ -415,8 +434,8 @@ class ApiTest(unittest.TestCase):
                 n = int(q["q"].split()[-1])
                 answers.append(q["opts"].index(f"{'xyzw'[n % 4]}{n}"))
         st, res = an.post(f"/api/practice/{r['id']}/submit", {"answers": answers})
-        # thang điểm mới: 8 TN × 0,25 + 2 Đ/S × 1 + 2 TLN × 1 = 6 điểm
-        self.assertEqual((res["score"], res["max"], res["score10"], res["points"]), (6.0, 6.0, 10.0, True))
+        # thang điểm mới: 8 TN × 0,25 + 2 Đ/S × 1 + 2 TLN × 0,5 = 5 điểm
+        self.assertEqual((res["score"], res["max"], res["score10"], res["points"]), (5.0, 5.0, 10.0, True))
         self.assertEqual(res["duration_min"], 8 * 2 + 2 * 7 + 2 * 8)                                   # giờ: 16 + 14 + 16 = 46 phút
         self.assertGreaterEqual(res["spent_sec"], 0)
         # điểm cộng mặc định: 8 TN × 10 + 2 Đ/S × 40 + 2 TLN × 50 = 260
@@ -1394,7 +1413,7 @@ class ApiTest(unittest.TestCase):
         ra = sa.post(f"/api/assignments/{aid}/submit", {"answers": [1, [0, 1, 0, 1], "7"]})[1]     # A làm đúng theo đáp án thật → hiện bị chấm sai cả ba
         sb.post(f"/api/assignments/{aid}/start", {})
         rb = sb.post(f"/api/assignments/{aid}/submit", {"answers": [2, [0, 0, 0, 0], "5"]})[1]    # B (mã đề 2): chọn “20” = đúng thật; hai câu còn lại đúng theo đáp án sai hiện tại
-        self.assertEqual((ra["score"], rb["score"]), (0.25, 2))
+        self.assertEqual((ra["score"], rb["score"]), (0.25, 1.5))   # biểu điểm theo dạng câu: TN 0,25 · Đ/S tối đa 1 · TLN 0,5
         sub_a, sub_b = ra["submission_id"], rb["submission_id"]
 
         def png():
@@ -1451,16 +1470,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(bank["rp1"]["ans"], 1)
         ex = lan.get(f"/api/assignments/{aid}")[1]
         review = lambda cl, sid: cl.get(f"/api/assignments/{aid}/my/{sid}")[1]
-        self.assertEqual(review(sa, sub_a)["score"], 1.25)                                           # A: câu 1 giờ đúng (+1)
-        self.assertEqual(review(sb, sub_b)["score"], 3)                                              # B (mã đề 2): đáp án tính theo nội dung “20” → đúng
+        self.assertEqual(review(sa, sub_a)["score"], 0.5)                                            # A: câu 1 giờ đúng (+0,25)
+        self.assertEqual(review(sb, sub_b)["score"], 1.75)                                              # B (mã đề 2): đáp án tính theo nội dung “20” → đúng
         self.assertEqual([d["key"] for d in review(sb, sub_b)["details"]][:1], [2])                  # mã đề 2: “20” đứng ở vị trí C
         # duyệt câu 2 với đáp án giáo viên chọn khác đề xuất, từ chối câu 3
         self.assertEqual(lan.post(f"/api/reports/{r2['id']}/resolve", {"approve": True, "answer": [0, 1, 0]})[0], 400)       # thiếu ý
         self.assertEqual(lan.post(f"/api/reports/{r2['id']}/resolve", {"approve": True, "answer": [0, 1, 0, 1]})[0], 200)
         st, rj = lan.post(f"/api/reports/{r3['id']}/resolve", {"approve": False, "note": "Đáp án 5 là đúng, em kiểm tra lại đề"})
         self.assertEqual((st, rj["status"]), (200, "rejected"))
-        self.assertEqual(review(sa, sub_a)["score"], 2)                                              # câu 2 giờ đúng đủ 4 ý; câu 3 giữ nguyên (sai)
-        self.assertEqual(review(sb, sub_b)["score"], 2.25)                                           # B: câu 2 [0,0,0,0] giờ chỉ đúng 2/4 ý (0,25 điểm) → mất điểm
+        self.assertEqual(review(sa, sub_a)["score"], 1.25)                                           # câu 2 giờ đúng đủ 4 ý; câu 3 giữ nguyên (sai)
+        self.assertEqual(review(sb, sub_b)["score"], 1)                                              # B: câu 2 [0,0,0,0] giờ chỉ đúng 2/4 ý (0,25 điểm) → mất điểm
         self.assertEqual(lan.post(f"/api/reports/{r1['id']}/resolve", {"approve": True})[0], 409)    # đã xử lý
         mine = {x["qi"]: x for x in sa.get(f"/api/reports/mine?source=assignment&source_id={sub_a}")[1]["reports"]}
         self.assertEqual((mine[0]["status"], mine[0]["resolution"], mine[1]["status"], mine[2]["status"], mine[2]["resolution"]),
@@ -1872,7 +1891,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(f1["score"], 0.25)
         st, f2 = lan.post(url, {"qi": qs_, "answer": " 7 "})
         self.assertEqual(st, 200, f2)
-        self.assertEqual(f2["score"], 0.25 + 1)                                                      # trả lời ngắn được 1 điểm
+        self.assertEqual(f2["score"], 0.25 + 0.5)                                                    # trả lời ngắn được 0,5 điểm
         bank = {q["id"]: q for q in lan.get("/api/bank")[1]["questions"]}
         self.assertEqual((bank["tl1"]["ans"], bank["tl2"]["ans"]), (1, "7"))                        # chỉ số theo thứ tự gốc của ngân hàng ("20")
 
@@ -2007,9 +2026,9 @@ class ApiTest(unittest.TestCase):
         sb.post(f"/api/assignments/{aid}/start", {})
         rb = sb.post(f"/api/assignments/{aid}/submit", {"answers": [2, [0, 0, 0, 0], "5", 0, "bài"]})[1]            # B (mã đề 2) chọn “20” = đúng thật
         sub_a, sub_b = ra["submission_id"], rb["submission_id"]
-        self.assertEqual((ra["score"], rb["score"]), (1.25, 3))                                                     # A: q4 đúng + đúng/sai 2 ý (0,25); B: q2, q3, q4 đúng
+        self.assertEqual((ra["score"], rb["score"]), (0.5, 1.75))                                                   # A: q4 đúng (0,25) + đúng/sai 2 ý (0,25); B: Đ/S 1 + TLN 0,5 + TN 0,25
         self.assertEqual(lan.post(f"/api/submissions/{sub_a}/grade", {"grades": {"4": 0.5}})[0], 200)                  # chấm tay câu tự luận của A: 0,5 điểm
-        self.assertEqual(lan.get(f"/api/submissions/{sub_a}")[1]["score"], 1.75)
+        self.assertEqual(lan.get(f"/api/submissions/{sub_a}")[1]["score"], 1.0)
         # quyền và dữ liệu
         self.assertEqual(sa.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 0, "answer": 1})[0], 403)             # học sinh không sửa được
         self.assertEqual(binh.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 0, "answer": 1})[0], 404)           # giáo viên khác
@@ -2022,23 +2041,23 @@ class ApiTest(unittest.TestCase):
         st, r1 = lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 0, "answer": 1})
         self.assertEqual(st, 200, r1)
         self.assertEqual((r1["affected"]["bank"], r1["affected"]["exams"], r1["affected"]["submissions"]), (1, 1, 2))
-        self.assertEqual(r1["score"], 2.75)                                                                           # thêm q1 đúng; điểm chấm tay 0,5 được giữ
-        self.assertEqual(lan.get(f"/api/submissions/{sub_b}")[1]["score"], 4)                                         # B: q1 vẫn đúng, nay đáp án đã là “20”
+        self.assertEqual(r1["score"], 1.25)                                                                           # thêm q1 đúng (0,25); điểm chấm tay 0,5 được giữ
+        self.assertEqual(lan.get(f"/api/submissions/{sub_b}")[1]["score"], 2)                                         # B: q1 vẫn đúng, nay đáp án đã là “20”
         bank = {q["id"]: q for q in lan.get("/api/bank")[1]["questions"]}
         self.assertEqual(bank["fx1"]["ans"], 1)
         # sửa đúng/sai và trả lời ngắn
         self.assertEqual(lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 1, "answer": [0, 1, 0, 1]})[0], 200)
         st, r3 = lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 2, "answer": " 7 "})
         self.assertEqual(st, 200, r3)
-        self.assertEqual(r3["score"], 4.5)
+        self.assertEqual(r3["score"], 2.5)                                                                            # 0,25 + 1 + 0,5 + 0,25 + tự luận 0,5
         got_b = lan.get(f"/api/submissions/{sub_b}")[1]
-        self.assertEqual(got_b["score"], 2.25)                                                                        # B: q1 ✓, q2 còn 2 ý đúng (0,25), q3 (“5”) nay sai, q4 ✓
+        self.assertEqual(got_b["score"], 0.75)                                                                        # B: q1 ✓ (0,25), q2 còn 2 ý đúng (0,25), q3 (“5”) nay sai, q4 ✓ (0,25)
         self.assertEqual([d.get("score") for d in got_b["details"]][:4], [1, 0.25, 0, 1])
         # câu không có mã: chỉ sửa trong đề đã giao, chấm lại các bài cùng mã đề
         st, r4 = lan.post(f"/api/submissions/{sub_a}/fix-answer", {"qi": 3, "answer": 1})
         self.assertEqual(st, 200, r4)
         self.assertEqual((r4["affected"]["bank"], r4["affected"]["exams"]), (0, 1))
-        self.assertEqual(r4["score"], 3.5)                                                                            # q4 nay đáp án “y” → A chọn A (x) sai
+        self.assertEqual(r4["score"], 2.25)                                                                           # q4 nay đáp án “y” → A chọn A (x) sai
 
     def test_zz_attendance_rules(self):
         """Học sinh mới tạo vẫn có lịch; phút đi muộn; chốt điểm danh; phạt muộn và thưởng điểm theo quy tắc từng tháng."""
@@ -3398,18 +3417,18 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((d["n_keyed"], d["used"], d["library_ids"]), (4, {"submissions": 1, "attempts": 1}, [lid]))
         self.assertEqual(d["variation"]["questions"][0]["sol"], "vì b đúng")
         p = s1.get(f"/api/practice/{st1['id']}")[1]
-        self.assertEqual((p["score"], p["max"]), (4, 4))
+        self.assertEqual((p["score"], p["max"]), (2, 2))   # 2 TN × 0,25 + Đ/S 1 + TLN 0,5
         mine = s2.get(f"/api/assignments/{aid}/my")[1]["submissions"][0]
-        self.assertEqual((mine["score"], mine["max"]), (4, 4))
+        self.assertEqual((mine["score"], mine["max"]), (2, 2))
         # bản sao trong kho cũng có đáp án mới (học sinh làm lượt mới được chấm đúng ngay)
         st, st2 = s1.post(f"/api/library/{lid}/start")
         sub2 = s1.post(f"/api/practice/{st2['id']}/submit", {"answers": [0, 2, [0, 1, 0, 1], "12"]})[1]
-        self.assertEqual((sub2["score"], sub2["max"]), (3, 4))
+        self.assertEqual((sub2["score"], sub2["max"]), (1.75, 2))
         # gỡ một đáp án → câu đó không còn tính; chấm lại
         st, r = lan.patch(f"/api/photo-exams/{pid}", {"keys": {"short": [None]}})
         self.assertEqual(st, 200, r)
         mine = s2.get(f"/api/assignments/{aid}/my")[1]["submissions"][0]
-        self.assertEqual((mine["score"], mine["max"]), (3, 3))
+        self.assertEqual((mine["score"], mine["max"]), (1.5, 1.5))
         # --- đổi cấu trúc khi đã có bài nộp: 409; đáp án vẫn sửa được ---
         self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"layout": {"mcq": 3}})[0], 409)
         self.assertEqual(lan.patch(f"/api/photo-exams/{pid}", {"pages": [img, img]})[0], 200)           # trùng ảnh bị gộp → không đổi → không 409
